@@ -1,0 +1,1 @@
+; English is built in (the keys themselves). This file is only a template for new translations.

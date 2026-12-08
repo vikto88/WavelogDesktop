@@ -1,0 +1,40 @@
+name: build-linux
+
+# Every push to main: a test build (artifact).
+# A version tag (v0.8.3 ...): the same build is attached to the GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lazarus
+        run: sudo apt-get update && sudo apt-get install -y lazarus
+      - name: Build
+        run: sh build.sh
+      - name: Pack
+        run: |
+          VER=$(grep -o "AppVersion = '[^']*'" src/uTheme.pas | cut -d"'" -f2)
+          N="WavelogDesktop_${VER}"
+          mkdir -p "dist/$N"
+          cp -r bin/. "dist/$N/"
+          cp install-linux.sh LICENSE README.md "dist/$N/"
+          tar -C dist -czf "${N}_linux-x86_64.tar.gz" "$N"
+          echo "PKG=${N}_linux-x86_64.tar.gz" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WavelogDesktop-linux
+          path: ${{ env.PKG }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PKG }}

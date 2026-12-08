@@ -1,0 +1,18 @@
+LIBRARY msvcrt.dll
+EXPORTS
+_beginthreadex
+_endthreadex
+localtime
+log
+memchr
+memcmp
+memcpy
+memmove
+memset
+strchr
+strcmp
+strcspn
+strlen
+strncmp
+strrchr
+strspn

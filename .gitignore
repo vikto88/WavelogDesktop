@@ -1,0 +1,16 @@
+lib/
+bin/
+backup/
+*.compiled
+*.o
+*.ppu
+*.a
+*.exe
+*.dll
+!/sqlite3.dll
+*.lps
+settings.ini
+/WavelogDesktop.ico
+dist/
+*.zip
+*.tar.gz
