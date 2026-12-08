@@ -6,6 +6,8 @@
 
 Free Pascal + Lazarus, интерфейс нарисован самой программой (`src/uControls.pas`), внешних пакетов нет.
 
+![Скриншот главного окна](screenshots/main_window.png)
+
 ## Скачать и установить
 
 Готовые сборки — на странице [Releases](https://github.com/vikto88/WavelogDesktop/releases).
