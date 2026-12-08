@@ -4,9 +4,9 @@
 
 *Cross-platform desktop logging client for [Wavelog](https://www.wavelog.org/): Windows XP … 11 and Linux. Interface in Russian and English.*
 
-Free Pascal + Lazarus, интерфейс нарисован самой программой (`src/uControls.pas`), внешних пакетов нет.
+![Wavelog Desktop: тёмная и светлая темы](docs/screenshot.png)
 
-![Скриншот главного окна](screenshots/main_window.png)
+Free Pascal + Lazarus, интерфейс нарисован самой программой (`src/uControls.pas`), внешних пакетов нет.
 
 ## Скачать и установить
 
