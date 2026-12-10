@@ -11,8 +11,8 @@ uses
   cthreads,
   {$ENDIF}
   Interfaces, // LCL widgetset: win32 on Windows, gtk2 on Linux
-  Forms, SysUtils, Math,
-  uTheme, uLang, uSettings, uApi, uControls, uMain;
+  Forms, Dialogs, SysUtils, Math,
+  uTheme, uLang, uSettings, uApi, uControls, uSingle, uMain;
 
 { settings folder name: %LOCALAPPDATA%\WavelogDesktop, ~/.config/WavelogDesktop
   (fixed, so it does not depend on how the exe file is named) }
@@ -34,6 +34,15 @@ begin
   LoadSettings;
   UIScale := Cfg.Scale;
   LoadLang(Cfg.Lang);
+  { one copy per settings folder: a second start shows the running one }
+  if not AcquireSingleInstance(ExtractFilePath(SettingsFile) + 'instance.lock') then
+  begin
+    ActivateOtherInstance(AppName);
+    {$IFNDEF WINDOWS}
+    ShowMessage(Tr('Wavelog Desktop is already running.'));
+    {$ENDIF}
+    Exit;
+  end;
   ApplyTheme(Cfg.Dark);
   UIFontName := PickFontName;
   MonoFontName := PickMonoFontName;

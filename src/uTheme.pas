@@ -17,7 +17,7 @@ type
 
 const
   AppName = 'Wavelog Desktop';
-  AppVersion = '0.8.3';
+  AppVersion = '0.8.4';
 
 var
   Theme: TThemeColors;

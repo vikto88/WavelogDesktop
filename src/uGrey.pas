@@ -25,6 +25,8 @@ type
     FHaveMy, FHaveHis: Boolean;
     FTitle: string;
     FSolarText: string;
+    FHisCall: string;
+    FWorked: array of TPoint;  { lon / lat * 1000 of earlier QSOs with this callsign }
     procedure BuildBase;
     procedure BuildNight;
     function PX(ALon: Double): Integer;
@@ -41,6 +43,11 @@ type
     procedure ResetBase;
     procedure SetMy(AHave: Boolean; ALat, ALon: Double);
     procedure SetHis(AHave: Boolean; ALat, ALon: Double);
+    { label next to the correspondent's point }
+    procedure SetHisCall(const ACall: string);
+    { where you worked him before (locators from the log); ACount = 0 clears }
+    procedure ClearWorked;
+    procedure AddWorked(ALat, ALon: Double);
     property Title: string read FTitle write FTitle;
     { bottom left: "SFI 136  A 7  K 2" and the four HF band groups }
     property SolarText: string read FSolarText write FSolarText;
@@ -126,6 +133,31 @@ begin
   FHaveHis := AHave;
   FHisLat := ALat;
   FHisLon := ALon;
+  Invalidate;
+end;
+
+procedure TGreyLine.SetHisCall(const ACall: string);
+begin
+  if ACall = FHisCall then Exit;
+  FHisCall := ACall;
+  Invalidate;
+end;
+
+procedure TGreyLine.ClearWorked;
+begin
+  if Length(FWorked) = 0 then Exit;
+  SetLength(FWorked, 0);
+  Invalidate;
+end;
+
+procedure TGreyLine.AddWorked(ALat, ALon: Double);
+var
+  N: Integer;
+begin
+  N := Length(FWorked);
+  SetLength(FWorked, N + 1);
+  FWorked[N].X := Round(ALon * 1000);
+  FWorked[N].Y := Round(ALat * 1000);
   Invalidate;
 end;
 
@@ -335,8 +367,49 @@ begin
   C.Brush.Color := RGBToColor(255, 214, 60);
   C.Ellipse(PX(SLon) - R, PY(SLat) - R, PX(SLon) + R + 1, PY(SLat) + R + 1);
 
-  if FHaveMy then Dot(PX(FMyLon), PY(FMyLat), Sc(5), RGBToColor(37, 99, 235));
-  if FHaveHis then Dot(PX(FHisLon), PY(FHisLat), Sc(5), RGBToColor(217, 119, 6));
+  if FHaveMy then Dot(PX(FMyLon), PY(FMyLat), Sc(4), RGBToColor(37, 99, 235));
+
+  { where you worked him before: orange rings }
+  C.Brush.Style := bsClear;
+  for I := 0 to High(FWorked) do
+  begin
+    X := PX(FWorked[I].X / 1000);
+    Y := PY(FWorked[I].Y / 1000);
+    R := Sc(6);
+    C.Pen.Width := 2;
+    C.Pen.Color := RGBToColor(15, 23, 42);
+    C.Ellipse(X - R - 1, Y - R - 1, X + R + 2, Y + R + 2);
+    C.Pen.Width := Max(1, Sc(1)) + 1;
+    C.Pen.Color := RGBToColor(255, 170, 40);
+    C.Ellipse(X - R, Y - R, X + R + 1, Y + R + 1);
+  end;
+  C.Pen.Width := 1;
+  C.Brush.Style := bsSolid;
+
+  if FHaveHis then
+  begin
+    X := PX(FHisLon);
+    Y := PY(FHisLat);
+    Dot(X, Y, Sc(4), RGBToColor(217, 119, 6));
+    { his callsign on a dark plate next to the point }
+    if FHisCall <> '' then
+    begin
+      C.Font.Assign(Font);
+      C.Font.Size := Sc(7);
+      C.Font.Style := [fsBold];
+      Sz := C.TextExtent(FHisCall);
+      I := X + Sc(9);
+      if I + Sz.cx + Sc(8) > Width then I := X - Sc(9) - Sz.cx - Sc(8);
+      N := Y - Sz.cy div 2 - Sc(2);
+      C.Brush.Color := RGBToColor(217, 119, 6);
+      C.Pen.Color := RGBToColor(217, 119, 6);
+      C.RoundRect(I, N, I + Sz.cx + Sc(8), N + Sz.cy + Sc(4), Sc(6), Sc(6));
+      C.Brush.Style := bsClear;
+      C.Font.Color := clWhite;
+      C.TextOut(I + Sc(4), N + Sc(2), FHisCall);
+      C.Brush.Style := bsSolid;
+    end;
+  end;
 
   { band conditions on a dark plate, bottom left }
   if FSolarText <> '' then

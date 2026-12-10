@@ -2522,7 +2522,7 @@ procedure TMainForm.UpdateHints;
 var
   CallS, Band, Mode, S, Key, Nm, G, G4, Combos, Town: string;
   I, N, CI: Integer;
-  F, MyLat, MyLon, HisLat, HisLon, Km, Az, U: Double;
+  F, MyLat, MyLon, HisLat, HisLon, Km, Az, U, Lat2, Lon2: Double;
   Dup: TQso;
   HaveBand, HaveDup, NewCty, HaveMy, HaveHis: Boolean;
   L: TStringList;
@@ -2534,6 +2534,8 @@ begin
   else
     Grey.SetMy(False, 0, 0);
   Grey.SetHis(False, 0, 0);
+  Grey.SetHisCall('');
+  Grey.ClearWorked;
   try
     CallS := UpperCase(Trim(fCall.Value));
     if CallS <> FRecentCall then
@@ -2603,7 +2605,35 @@ begin
     G := UpperCase(Trim(fLoc.Value));
     HaveHis := (Length(G) >= 4) and GridCenter(G, HisLat, HisLon);
     HaveMy := (Length(Cfg.MyGrid) >= 4) and GridCenter(Cfg.MyGrid, MyLat, MyLon);
+    { the grey line map: where you worked him before (locators from the log);
+      without a locator in the field - the newest of them is his place }
+    if N > 0 then
+    begin
+      L := TStringList.Create;
+      try
+        for I := 0 to High(FQsos) do
+          if (FQsos[I].Call = CallS) and (Length(FQsos[I].Locator) >= 4) and
+            (L.IndexOf(UpperCase(FQsos[I].Locator)) < 0) and (L.Count < 20) then
+          begin
+            L.Add(UpperCase(FQsos[I].Locator));
+            if GridCenter(L[L.Count - 1], Lat2, Lon2) then
+            begin
+              Grey.AddWorked(Lat2, Lon2);
+              if not HaveHis then
+              begin
+                HaveHis := True;
+                HisLat := Lat2;
+                HisLon := Lon2;
+                if G = '' then G := L[L.Count - 1];
+              end;
+            end;
+          end;
+      finally
+        L.Free;
+      end;
+    end;
     Grey.SetHis(HaveHis, HisLat, HisLon);
+    if HaveHis then Grey.SetHisCall(CallS);
     U := LocalTimeToUniversal(Now);
     if HaveHis then
     begin

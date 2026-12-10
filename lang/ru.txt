@@ -297,3 +297,4 @@ AFTER A QSO IS LOGGED=ПОСЛЕ ЗАПИСИ СВЯЗИ
 Clear the fields:=Очищать поля:
 New country (DXCC)=Новая страна (DXCC)
 Dupe=Дубль
+Wavelog Desktop is already running.=Wavelog Desktop уже запущен.
