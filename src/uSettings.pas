@@ -56,6 +56,7 @@ type
     AutoRefresh: Integer;  { minutes, 0 = off }
     SoundDxcc, SoundDupe: Boolean;  { beeps: new country / dupe }
     UpdateUrl: string;     { update check address, empty = off }
+    SkipVersion: string;   { "skip this version" in the update window }
     Win: TWinPos;
   end;
 
@@ -318,6 +319,7 @@ begin
     Cfg.MapNames := Ini.ReadBool('ui', 'map_names', Cfg.MapNames);
     Cfg.SoundDupe := Ini.ReadBool('sound', 'dupe', Cfg.SoundDupe);
     Cfg.UpdateUrl := Ini.ReadString('service', 'update_url', Cfg.UpdateUrl);
+    Cfg.SkipVersion := Ini.ReadString('service', 'skip_version', '');
     Cfg.Scale := Ini.ReadInteger('ui', 'scale', Cfg.Scale);
     Cfg.Win.L := Ini.ReadInteger('window', 'left', 0);
     Cfg.Win.T := Ini.ReadInteger('window', 'top', 0);
@@ -387,6 +389,7 @@ begin
     Ini.WriteBool('ui', 'map_names', Cfg.MapNames);
     Ini.WriteBool('sound', 'dupe', Cfg.SoundDupe);
     Ini.WriteString('service', 'update_url', Cfg.UpdateUrl);
+    Ini.WriteString('service', 'skip_version', Cfg.SkipVersion);
     Ini.WriteInteger('ui', 'scale', Cfg.Scale);
     Ini.WriteInteger('window', 'left', Cfg.Win.L);
     Ini.WriteInteger('window', 'top', Cfg.Win.T);

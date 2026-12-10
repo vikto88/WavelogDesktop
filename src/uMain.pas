@@ -38,6 +38,9 @@ type
     FBeepKey: string;
     FLastExc: TDateTime;  { time of the last error window }
     FNavShift: Integer;   { page buttons moved right by this (wide clock fonts) }
+    FUpd: TUpdResult;     { the last update check that found a newer version }
+    FUpdPending: Boolean; { show the update window when the program is free }
+    FUpdSec: Integer;     { seconds since the last update check }
     btnTheme: TWButton;
     NavBtn: array[0..4] of TWButton;
     Pages: array[0..4] of TPanel;
@@ -148,6 +151,8 @@ type
     procedure PlaceNav(AClockEnd: Integer);
     procedure DoBeep(AKind: TBeep; const AKey: string);
     procedure UpdChecked(const R: TUpdResult);
+    procedure ShowUpdate;
+    procedure VerClick(Sender: TObject);
     procedure AppException(Sender: TObject; E: Exception);
     procedure StartupTick(Sender: TObject);
     procedure LookupTick(Sender: TObject);
@@ -586,9 +591,9 @@ begin
 
   lblVer := MakeLabel(pnlFooter, AppName + ' ' + AppVersion, 1);
   lblVer.Align := alLeft;
-  lblVer.AutoSize := False;
-  lblVer.Width := 200;
+  lblVer.AutoSize := True;
   lblVer.Layout := tlCenter;
+  lblVer.OnClick := @VerClick;
   lblVer.BorderSpacing.Left := 16;
 
   { footer centre: server, API, station, log size, last update - with a
@@ -887,7 +892,7 @@ var
   P, X, Y, W: Integer;
 begin
   C := FootBox.Canvas;
-  C.Font.Assign(lblVer.Font);
+  C.Font.Assign(lblAuthorT.Font);  { plain footer text (lblVer may be a bold link) }
   C.Brush.Style := bsSolid;
   C.Brush.Color := pnlFooter.Color;
   C.FillRect(Rect(0, 0, FootBox.Width, FootBox.Height));
@@ -1013,6 +1018,7 @@ begin
   Color := Theme.Bg;
   Recolor(Self);
   lblAuthor.Font.Color := Theme.Accent;  { looks like a link }
+  if FUpd.Newer then lblVer.Font.Color := Theme.Accent;  { "new version" link }
   Grid.Color := Theme.Field;
   DxGrid.Color := Theme.Field;
   DxGrid.Invalidate;
@@ -1272,9 +1278,52 @@ end;
 { startup check: only a newer version is worth a message }
 procedure TMainForm.UpdChecked(const R: TUpdResult);
 begin
-  if R.Ok and R.Newer then
-    SetStatus(lblStatus, Format(Tr('A new version is available: %s (Settings - Service)'),
-      [R.Version]), True);
+  if not (R.Ok and R.Newer) then Exit;
+  FUpd := R;
+  { in the footer for good: "Wavelog Desktop 0.8.4  ->  new version 0.8.5", click = the window }
+  lblVer.Caption := AppName + ' ' + AppVersion + '   ' + #$E2#$86#$92 + '   ' +
+    Format(Tr('new version %s'), [R.Version]);
+  lblVer.Font.Color := Theme.Accent;
+  lblVer.Font.Style := [fsBold];
+  lblVer.Cursor := crHandPoint;
+  { the window once per version, unless "skip this version" was chosen }
+  if R.Version <> Cfg.SkipVersion then FUpdPending := True;
+end;
+
+{ "A new version is available": download / later / skip this version }
+procedure TMainForm.ShowUpdate;
+var
+  Msg, Notes: string;
+  R: TModalResult;
+begin
+  if not FUpd.Newer then Exit;
+  Notes := Trim(FUpd.Notes);
+  if UTF8Length(Notes) > 600 then Notes := UTF8Copy(Notes, 1, 600) + ' ...';
+  Msg := Format(Tr('A new version is available: %s'), [FUpd.Version]) + LineEnding +
+    Format(Tr('You have: %s'), [AppVersion]);
+  if Notes <> '' then Msg := Msg + LineEnding + LineEnding + Notes;
+  BeginModal;
+  try
+    R := QuestionDlg(AppName, Msg, mtInformation,
+      [mrYes, Tr('Download'), 'IsDefault', mrNo, Tr('Later'), mrIgnore, Tr('Skip this version')], 0);
+  finally
+    EndModal;
+  end;
+  case R of
+    mrYes:
+      if FUpd.Url <> '' then OpenURL(FUpd.Url)
+      else OpenURL('https://github.com/vikto88/WavelogDesktop/releases');
+    mrIgnore:
+      begin
+        Cfg.SkipVersion := FUpd.Version;
+        SaveSettings;
+      end;
+  end;
+end;
+
+procedure TMainForm.VerClick(Sender: TObject);
+begin
+  if FUpd.Newer then ShowUpdate;
 end;
 
 { unexpected errors go to errors.log as well (Settings - Service) }
@@ -1374,6 +1423,18 @@ begin
   FLocT := FormatDateTime('hh:nn:ss', L);
   FLocD := DateLine(L, False) + ', ' + TzText;
   ClockBox.Invalidate;
+  { updates: the window when nothing else is open; a new check once a day }
+  if FUpdPending and FReady and not FModal and Visible then
+  begin
+    FUpdPending := False;
+    ShowUpdate;
+  end;
+  Inc(FUpdSec);
+  if (FUpdSec >= 86400) and (Trim(Cfg.UpdateUrl) <> '') then
+  begin
+    FUpdSec := 0;
+    UpdStartCheck(Cfg.UpdateUrl, AppVersion, @UpdChecked);
+  end;
   { band conditions: new data every 30 minutes }
   Inc(FSolarSec);
   if FSolarSec >= 1800 then
