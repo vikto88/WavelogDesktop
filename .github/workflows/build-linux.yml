@@ -1,11 +1,14 @@
 name: build-linux
 
 # Every push to main: a test build (artifact).
-# A version tag (v0.8.3 ...): the same build is attached to the GitHub release.
+# A published release (or a pushed tag v0.8.4 ...): the build is attached to it.
+# By hand: Actions -> build-linux -> Run workflow -> choose the tag (Tags tab).
 on:
   push:
     branches: [main]
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -37,4 +40,5 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           files: ${{ env.PKG }}
