@@ -303,3 +303,4 @@ You have: %s=У вас: %s
 Download=Скачать
 Later=Позже
 Skip this version=Пропустить эту версию
+Open the profile of the callsign on %s=Открыть страницу позывного на %s

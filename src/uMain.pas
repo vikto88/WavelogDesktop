@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, Forms, Controls, Graphics, Dialogs, ExtCtrls, StdCtrls,
   Grids, LCLIntf, LCLType, DateUtils, Math, LazUTF8,
   uTheme, uControls, uLang, uSettings, uApi, uExtra, uSetForm, uNet, uSys,
-  uQsoForm, uKeys, uMap, uLocalDb, uDxcc, uSound, uUpdate, uGrey, uSolar;
+  uQsoForm, uKeys, uMap, uLocalDb, uDxcc, uSound, uUpdate, uGrey, uSolar, uProfIcons;
 
 type
   { one row of the DXCC table }
@@ -101,6 +101,7 @@ type
     lblStatus: TWNote;
     Pills: TWPills;          { callsign information under the form }
     Grey: TGreyLine;         { day / night map right of the form (wide window) }
+    ProfBtn: array[0..3] of TWButton;  { QRZ, HamQTH, eQSL, Club Log for the callsign }
     FGreyMin: Integer;       { minute of the last grey line update }
     FSolarSec: Integer;      { seconds since the band conditions were asked }
     RecentWrap: TPanel;      { recent QSOs / QSOs with the callsign, under the card }
@@ -259,6 +260,8 @@ type
     procedure RecentFill;
     procedure EntryResize(Sender: TObject);
     procedure PlaceGrey;
+    procedure ProfileClick(Sender: TObject);
+    function MyCallsign: string;
     procedure SolarLoaded(Sender: TObject);
     procedure UpdateBandMarks;
     procedure RecentDrawCell(Sender: TObject; aCol, aRow: Integer; aRect: TRect;
@@ -279,6 +282,9 @@ var
   MainForm: TMainForm;
 
 implementation
+
+const
+  ProfNames: array[0..3] of string = ('QRZ', 'HamQTH', 'eQSL', 'Club Log');
 
 { ---------- small helpers ---------- }
 
@@ -658,6 +664,7 @@ end;
 procedure TMainForm.BuildEntry;
 var
   Card: TWCard;
+  I: Integer;
 begin
   { alTop controls stack with the LAST created on top, so the status line
     (which must sit under the card) is created first }
@@ -681,6 +688,16 @@ begin
   fRstS := MakeField(Card, Tr('RST sent'), 414, 18, 84);
   fRstR := MakeField(Card, Tr('RST rcvd'), 510, 18, 84);
   fName := MakeField(Card, Tr('Name'), 606, 18, 230);
+  { profile pages of the callsign: square buttons with the sites' icons right of "Name" }
+  for I := 0 to 3 do
+  begin
+    ProfBtn[I] := MakeButton(Card, '', 0, 0, 34, 34, False, @ProfileClick);
+    ProfBtn[I].Tag := I;
+    ProfBtn[I].Picture := ProfIcon(I);
+    if ProfBtn[I].Picture = nil then ProfBtn[I].Title := Copy(ProfNames[I], 1, 3);
+    ProfBtn[I].ShowHint := True;
+    ProfBtn[I].Hint := Format(Tr('Open the profile of the callsign on %s'), [ProfNames[I]]);
+  end;
 
   { row 2 }
   chMode := MakeChips(Card, Tr('Mode'), 'SSB,CW,FT8,FT4,FM,AM,RTTY,PSK31', 20, 88, 700);
@@ -1771,6 +1788,14 @@ begin
     fComment.SetBounds(X0, Y, RowW, Sc(54));
     Inc(Y, Sc(70));
   end;
+  { QRZ / HamQTH / eQSL / Club Log: right of "Name", normal window only }
+  for BW := 0 to 3 do
+  begin
+    ProfBtn[BW].Visible := Full;
+    { in one row, level with the boxes of the fields (under their titles) }
+    ProfBtn[BW].SetBounds(fName.Left + fName.Width + Sc(12) + BW * Sc(40),
+      fName.Top + Sc(20), Sc(34), Sc(34));
+  end;
   { information strip: as wide as the card (two rows of pills); can be switched off }
   Pills.Visible := Cfg.ShowPills;
   if Full then
@@ -2836,12 +2861,73 @@ end;
 
 { the grey line map takes the free place right of the fields - only when the
   window is wide enough (maximized); 2:1 like the world map }
+{ your callsign: the station of the local logbook, or the Wavelog station profile }
+function TMainForm.MyCallsign: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if Cfg.Offline then
+  begin
+    for I := 0 to High(FLocalSt) do
+      if FLocalSt[I].Id = DbCurrentStation then Result := FLocalSt[I].Callsign;
+  end
+  else
+  begin
+    I := FStationIds.IndexOf(Cfg.StationId);
+    if (I >= 0) and (I < StationCalls.Count) then Result := StationCalls[I];
+  end;
+  Result := UpperCase(Trim(Result));
+end;
+
+{ the callsign's page on QRZ.com, HamQTH, eQSL or Club Log (his log, searched for you) }
+procedure TMainForm.ProfileClick(Sender: TObject);
+var
+  C, Base, Mine: string;
+  P: TStringList;
+  I: Integer;
+begin
+  C := UpperCase(Trim(fCall.Value));
+  if Length(C) < 3 then
+  begin
+    SetStatus(lblStatus, Tr('Enter a callsign'), False);
+    if fCall.Edit.CanFocus then fCall.Edit.SetFocus;
+    Exit;
+  end;
+  { UA/UK8APK, UK8APK/P -> UK8APK: the longest part is the callsign itself }
+  Base := C;
+  P := TStringList.Create;
+  try
+    P.Delimiter := '/';
+    P.StrictDelimiter := True;
+    P.DelimitedText := C;
+    Base := '';
+    for I := 0 to P.Count - 1 do
+      if Length(P[I]) > Length(Base) then Base := P[I];
+  finally
+    P.Free;
+  end;
+  case (Sender as TWButton).Tag of
+    0: OpenURL('https://www.qrz.com/db/' + Base);
+    1: OpenURL('https://www.hamqth.com/' + Base);
+    2: OpenURL('https://www.eqsl.cc/Member.cfm?' + Base);
+    3:
+      begin
+        Mine := MyCallsign;
+        if Mine <> '' then
+          OpenURL('https://clublog.org/logsearch.php?log=' + C + '&call=' + Mine)
+        else
+          OpenURL('https://clublog.org/logsearch.php?log=' + C);
+      end;
+  end;
+end;
+
 procedure TMainForm.PlaceGrey;
 var
   XL, T, B, AW, AH, W, H: Integer;
 begin
   if (Grey = nil) or (Pills = nil) or (FEntryCard = nil) then Exit;
-  XL := Sc(910);
+  XL := Sc(1040);  { right of the profile buttons }
   T := Sc(22);
   if Pills.Visible then B := Pills.Top - Sc(14) else B := btnSave.Top - Sc(14);
   AW := FEntryCard.ClientWidth - Sc(20) - XL;

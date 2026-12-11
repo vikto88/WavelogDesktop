@@ -45,6 +45,10 @@ function ApiCheck(out Msg: string): Boolean;
 function ApiPostQso(const Q: TQso; out Msg: string; out IsDupe: Boolean): Boolean;
 function ApiFetchLog(out Qsos: TQsoArray; out Msg: string): Boolean;
 function ApiStations(AIds, ANames, AGrids: TStrings): Boolean;
+
+var
+  { station callsigns, in the order of the last ApiStations call }
+  StationCalls: TStringList;
 function ApiLookup(const ACall, ABand, AMode: string; out Info: TLookupInfo): Boolean;
 { edit / delete need API v2: the QSO is found on the server by call + date + time }
 function ApiUpdateQso(const AOld, ANew: TQso; out Msg: string): Boolean;
@@ -452,6 +456,7 @@ begin
   AIds.Clear;
   ANames.Clear;
   AGrids.Clear;
+  StationCalls.Clear;
   if not CheckConfigured(Err) then Exit;
   if UseV2 then
   begin
@@ -468,6 +473,7 @@ begin
           if Nm = '' then Nm := JStr(Item, 'callsign');
           AIds.Add(JStr(Item, 'id'));
           ANames.Add(Nm);
+          StationCalls.Add(UpperCase(JStr(Item, 'callsign')));
           AGrids.Add(UpperCase(JStr(Item, 'gridsquare')));
         end;
     finally
@@ -488,6 +494,7 @@ begin
           if Nm = '' then Nm := JStr(Item, 'station_callsign');
           AIds.Add(JStr(Item, 'station_id'));
           ANames.Add(Nm);
+          StationCalls.Add(UpperCase(JStr(Item, 'station_callsign')));
           AGrids.Add(UpperCase(JStr(Item, 'station_gridsquare')));
         end;
     finally
@@ -1100,5 +1107,11 @@ begin
     D.Free;
   end;
 end;
+
+initialization
+  StationCalls := TStringList.Create;
+
+finalization
+  StationCalls.Free;
 
 end.

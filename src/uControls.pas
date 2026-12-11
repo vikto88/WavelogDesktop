@@ -37,6 +37,7 @@ type
     FDown: Boolean;
     FIcon: TWIcon;
     FOnHeader: Boolean;
+    FPicture: TGraphic;  { not owned }
     procedure SetTitle(const AValue: string);
     procedure SetPrimary(AValue: Boolean);
     procedure SetIcon(AValue: TWIcon);
@@ -54,6 +55,8 @@ type
     property OnHeader: Boolean read FOnHeader write FOnHeader;
     { Icon is drawn with lines/circles (no image files, no icon fonts) }
     property Icon: TWIcon read FIcon write SetIcon;
+    { a small picture in the middle (square icon buttons); the caller keeps it }
+    property Picture: TGraphic read FPicture write FPicture;
     property OnClick;
   end;
 
@@ -535,6 +538,15 @@ begin
   Canvas.Brush.Color := Bg;
   Canvas.Pen.Color := Bd;
   Canvas.RoundRect(0, 0, Width, Height, Sc(10), Sc(10));
+
+  if (FPicture <> nil) and not FPicture.Empty then
+  begin
+    { square icon, a little smaller than the button }
+    if Width < Height then IX := Width - Sc(12) else IX := Height - Sc(12);
+    Canvas.StretchDraw(Rect((Width - IX) div 2, (Height - IX) div 2,
+      (Width - IX) div 2 + IX, (Height - IX) div 2 + IX), FPicture);
+    Exit;
+  end;
 
   Canvas.Font.Assign(Font);
   Canvas.Font.Color := Fg;
