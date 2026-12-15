@@ -27,6 +27,8 @@ type
     FSolarText: string;
     FHisCall: string;
     FWorked: array of TPoint;  { lon / lat * 1000 of earlier QSOs with this callsign }
+    FSpots: array of TPoint;   { DX cluster spots (lon / lat * 1000) }
+    FSpotColors: array of TColor;
     procedure BuildBase;
     procedure BuildNight;
     function PX(ALon: Double): Integer;
@@ -48,6 +50,9 @@ type
     { where you worked him before (locators from the log); ACount = 0 clears }
     procedure ClearWorked;
     procedure AddWorked(ALat, ALon: Double);
+    { DX cluster: small coloured dots where the spotted stations are }
+    procedure ClearSpots;
+    procedure AddSpot(ALat, ALon: Double; AColor: TColor);
     property Title: string read FTitle write FTitle;
     { bottom left: "SFI 136  A 7  K 2" and the four HF band groups }
     property SolarText: string read FSolarText write FSolarText;
@@ -158,6 +163,26 @@ begin
   SetLength(FWorked, N + 1);
   FWorked[N].X := Round(ALon * 1000);
   FWorked[N].Y := Round(ALat * 1000);
+  Invalidate;
+end;
+
+procedure TGreyLine.ClearSpots;
+begin
+  SetLength(FSpots, 0);
+  SetLength(FSpotColors, 0);
+  Invalidate;
+end;
+
+procedure TGreyLine.AddSpot(ALat, ALon: Double; AColor: TColor);
+var
+  N: Integer;
+begin
+  N := Length(FSpots);
+  SetLength(FSpots, N + 1);
+  SetLength(FSpotColors, N + 1);
+  FSpots[N].X := Round(ALon * 1000);
+  FSpots[N].Y := Round(ALat * 1000);
+  FSpotColors[N] := AColor;
   Invalidate;
 end;
 
@@ -368,6 +393,10 @@ begin
   C.Ellipse(PX(SLon) - R, PY(SLat) - R, PX(SLon) + R + 1, PY(SLat) + R + 1);
 
   if FHaveMy then Dot(PX(FMyLon), PY(FMyLat), Sc(4), RGBToColor(37, 99, 235));
+
+  { DX cluster spots }
+  for I := 0 to High(FSpots) do
+    Dot(PX(FSpots[I].X / 1000), PY(FSpots[I].Y / 1000), Sc(3), FSpotColors[I]);
 
   { where you worked him before: orange rings }
   C.Brush.Style := bsClear;

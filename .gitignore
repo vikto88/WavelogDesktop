@@ -8,9 +8,17 @@ backup/
 *.exe
 *.dll
 !/sqlite3.dll
+# OpenSSL 1.0.2u 32-bit for HTTPS on XP ... 11 (the release build in GitHub Actions needs them)
+!/libeay32.dll
+!/ssleay32.dll
 *.lps
 settings.ini
 /WavelogDesktop.ico
 dist/
 *.zip
 *.tar.gz
+# made by the build from the .lpi (the icon is in icons/)
+*.res
+# tests
+tests/bin/
+tests/lib/

@@ -110,7 +110,13 @@ type
     FTitleBold: Boolean;
     FMenu: TPopupMenu;
     FMarks: TStringList;  { item=colour: a coloured bar under the item text }
+    FVertical: Boolean;
+    FOverflow: Boolean;
+    FMoreAt: Integer;     { first item that went into the "..." menu, -1 = none }
+    FMoreRect: TRect;
     procedure SetIndex(AValue: Integer);
+    procedure PaintVertical;
+    procedure ShowMenu(AFrom: Integer; const AAt: TPoint);
     procedure SetDropDown(AValue: Boolean);
     procedure MenuClick(Sender: TObject);
     procedure PaintDrop;
@@ -139,6 +145,10 @@ type
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
     { width the chips (and the title) need, measured without a window handle }
     function ContentWidth: Integer;
+    { items one under another (the tab list of the settings window) }
+    property Vertical: Boolean read FVertical write FVertical;
+    { items that do not fit go into a "..." chip with a list (the modes) }
+    property Overflow: Boolean read FOverflow write FOverflow;
   end;
 
   { TWPills - a pale strip with coloured rounded "pills" (callsign information),
@@ -781,6 +791,7 @@ begin
   inherited Create(AOwner);
   FItems := TStringList.Create;
   FIndex := 0;
+  FMoreAt := -1;
   Width := 400;
   Height := 54;
   Cursor := crHandPoint;
@@ -875,9 +886,63 @@ begin
   SetIndex((Sender as TMenuItem).Tag);
 end;
 
+procedure TWChips.ShowMenu(AFrom: Integer; const AAt: TPoint);
+var
+  I: Integer;
+  M: TMenuItem;
+  P: TPoint;
+begin
+  if FMenu = nil then FMenu := TPopupMenu.Create(Self);
+  FMenu.Items.Clear;
+  for I := AFrom to FItems.Count - 1 do
+  begin
+    M := TMenuItem.Create(FMenu);
+    M.Caption := FItems[I];
+    M.Tag := I;
+    M.RadioItem := True;
+    M.Checked := (I = FIndex);
+    M.OnClick := @MenuClick;
+    FMenu.Items.Add(M);
+  end;
+  P := ClientToScreen(AAt);
+  FMenu.PopUp(P.X, P.Y);
+end;
+
+procedure TWChips.PaintVertical;
+var
+  I, Y, H: Integer;
+  Sz: TSize;
+begin
+  Canvas.Font.Assign(Font);
+  SetLength(FRects, FItems.Count);
+  H := Sc(38);
+  if FTitle <> '' then Y := Sc(22) else Y := 0;
+  for I := 0 to FItems.Count - 1 do
+  begin
+    FRects[I] := Rect(0, Y, Width, Y + H);
+    if I = FIndex then
+    begin
+      Canvas.Brush.Style := bsSolid;
+      Canvas.Brush.Color := Theme.Accent;
+      Canvas.Pen.Color := Theme.Accent;
+      Canvas.RoundRect(FRects[I].Left, FRects[I].Top, FRects[I].Right, FRects[I].Bottom,
+        Sc(10), Sc(10));
+      Canvas.Font.Color := Theme.AccentText;
+    end
+    else
+      Canvas.Font.Color := Theme.Text;
+    Canvas.Brush.Style := bsClear;
+    Sz := Canvas.TextExtent(FItems[I]);
+    Canvas.TextRect(Rect(FRects[I].Left + Sc(12), FRects[I].Top, FRects[I].Right - Sc(6),
+      FRects[I].Bottom), FRects[I].Left + Sc(14), Y + (H - Sz.cy) div 2, FItems[I]);
+    Inc(Y, H + Sc(4));
+  end;
+  Canvas.Brush.Style := bsSolid;
+end;
+
 procedure TWChips.Paint;
 var
-  I, X, W: Integer;
+  I, X, W, Y, MoreW: Integer;
   S: string;
   Sz: TSize;
 begin
@@ -901,13 +966,49 @@ begin
     Canvas.Brush.Style := bsSolid;
     Exit;
   end;
+  if FVertical then
+  begin
+    PaintVertical;
+    Exit;
+  end;
 
   Canvas.Font.Assign(Font);
   SetLength(FRects, FItems.Count);
+  { too many items for the width: the rest goes into a "..." chip }
+  FMoreAt := -1;
+  MoreW := 0;
+  if FOverflow and (FItems.Count > 1) then
+  begin
+    X := 0;
+    for I := 0 to FItems.Count - 1 do
+    begin
+      W := Canvas.TextWidth(FItems[I]) + Sc(28);
+      if W + Sc(16) > MoreW then MoreW := W + Sc(16);
+      Inc(X, W + Sc(8));
+    end;
+    if X - Sc(8) > Width then
+    begin
+      X := 0;
+      FMoreAt := 0;
+      for I := 0 to FItems.Count - 1 do
+      begin
+        W := Canvas.TextWidth(FItems[I]) + Sc(28);
+        if X + W + Sc(8) + MoreW > Width then Break;
+        Inc(X, W + Sc(8));
+        FMoreAt := I + 1;
+      end;
+      if FMoreAt >= FItems.Count then FMoreAt := -1;
+    end;
+  end;
   X := 0;
   for I := 0 to FItems.Count - 1 do
   begin
     S := FItems[I];
+    if (FMoreAt >= 0) and (I >= FMoreAt) then
+    begin
+      FRects[I] := Rect(0, 0, 0, 0);
+      Continue;
+    end;
     W := Canvas.TextWidth(S) + Sc(28);
     FRects[I] := Rect(X, Sc(20), X + W, Height);
     if I = FIndex then
@@ -938,6 +1039,40 @@ begin
         FRects[I].Right - Sc(9), FRects[I].Bottom - Sc(3), Sc(4), Sc(4));
     end;
     X := X + W + Sc(8);
+  end;
+  { the "..." chip: shows the chosen item when it is one of the hidden ones }
+  if FMoreAt >= 0 then
+  begin
+    FMoreRect := Rect(X, Sc(20), X + MoreW, Height);
+    if FIndex >= FMoreAt then
+    begin
+      S := FItems[FIndex];
+      Canvas.Brush.Color := Theme.Accent;
+      Canvas.Pen.Color := Theme.Accent;
+      Canvas.Font.Color := Theme.AccentText;
+    end
+    else
+    begin
+      S := '...';
+      Canvas.Brush.Color := Theme.Field;
+      Canvas.Pen.Color := Theme.Border;
+      Canvas.Font.Color := Theme.Text;
+    end;
+    Canvas.Brush.Style := bsSolid;
+    Canvas.RoundRect(FMoreRect.Left, FMoreRect.Top, FMoreRect.Right, FMoreRect.Bottom,
+      Sc(10), Sc(10));
+    Canvas.Brush.Style := bsClear;
+    Sz := Canvas.TextExtent(S);
+    Canvas.TextOut(FMoreRect.Left + (MoreW - Sc(16) - Sz.cx) div 2,
+      FMoreRect.Top + (FMoreRect.Bottom - FMoreRect.Top - Sz.cy) div 2, S);
+    { the arrow }
+    W := Sc(4);
+    X := FMoreRect.Right - Sc(14);
+    Y := FMoreRect.Top + (FMoreRect.Bottom - FMoreRect.Top) div 2 - W div 2;
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := Canvas.Font.Color;
+    Canvas.Pen.Color := Canvas.Font.Color;
+    Canvas.Polygon([Point(X - W, Y), Point(X + W, Y), Point(X, Y + W)]);
   end;
   Canvas.Brush.Style := bsSolid;
 end;
@@ -1133,27 +1268,17 @@ end;
 procedure TWChips.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
   I: Integer;
-  M: TMenuItem;
-  P: TPoint;
 begin
   inherited MouseDown(Button, Shift, X, Y);
   if FDropDown then
   begin
     if (Button <> mbLeft) or (Y < Sc(20)) or (FItems.Count = 0) then Exit;
-    if FMenu = nil then FMenu := TPopupMenu.Create(Self);
-    FMenu.Items.Clear;
-    for I := 0 to FItems.Count - 1 do
-    begin
-      M := TMenuItem.Create(FMenu);
-      M.Caption := FItems[I];
-      M.Tag := I;
-      M.RadioItem := True;
-      M.Checked := (I = FIndex);
-      M.OnClick := @MenuClick;
-      FMenu.Items.Add(M);
-    end;
-    P := ClientToScreen(Point(0, Height + 2));
-    FMenu.PopUp(P.X, P.Y);
+    ShowMenu(0, Point(0, Height + 2));
+    Exit;
+  end;
+  if (FMoreAt >= 0) and (Button = mbLeft) and PtInRect(FMoreRect, Point(X, Y)) then
+  begin
+    ShowMenu(FMoreAt, Point(FMoreRect.Left, Height + 2));
     Exit;
   end;
   for I := 0 to High(FRects) do

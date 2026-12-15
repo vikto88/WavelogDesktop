@@ -1,13 +1,14 @@
 @echo off
 rem Wavelog Desktop - Windows build (32-bit, runs on XP ... Windows 11)
 rem 1) Install Lazarus 2.2.6 (32-bit, with FPC 3.2.2). 2) Fix the path below if needed.
+rem (GitHub Actions sets CI=true: no "pause" there)
 setlocal
 set LAZ=C:\lazarus
 
 if not exist "%LAZ%\lazbuild.exe" (
   echo lazbuild.exe not found in %LAZ%
   echo Edit build.bat and set LAZ to your Lazarus folder.
-  pause
+  if not defined CI pause
   exit /b 1
 )
 
@@ -19,7 +20,7 @@ del WavelogDesktop.ico >nul 2>nul
 if not "%ERR%"=="0" (
   echo.
   echo BUILD FAILED - copy the lines with "Error:" and send them to Claude.
-  pause
+  if not defined CI pause
   exit /b 1
 )
 
@@ -31,4 +32,4 @@ echo.
 echo OK: bin\WavelogDesktop.exe
 echo For HTTPS put libeay32.dll and ssleay32.dll (OpenSSL 1.0.2u, 32-bit) next to build.bat - they are copied to bin\
 echo For the local logbook (no server) sqlite3.dll is needed in bin\ (it comes with the project)
-pause
+if not defined CI pause

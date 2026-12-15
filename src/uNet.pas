@@ -1,8 +1,11 @@
 unit uNet;
 
-{ All talking to the Wavelog server happens in ONE background thread, so the
-  window never freezes. Jobs are done one after another (in order); when a job
-  is finished its OnDone handler is called in the main (GUI) thread. }
+{ All talking to the Wavelog server happens in background threads, so the
+  window never freezes. Two lanes, each with its own thread:
+  - quick jobs (check, stations, lookup, post, edit, delete, sending the queue);
+  - long jobs (downloading the log, ADIF import),
+  so a callsign lookup or a new QSO never waits for a log download.
+  In each lane jobs are done one after another; OnDone runs in the main thread. }
 
 {$mode objfpc}{$H+}
 
@@ -13,7 +16,7 @@ uses
 
 type
   TNetKind = (nkCheck, nkStations, nkFetch, nkLookup, nkPost, nkUpdate,
-    nkDelete, nkImport);
+    nkDelete, nkImport, nkFlush, nkUpload, nkDeleteMany, nkRadio);
 
   TNetJob = class;
   TNetDone = procedure(AJob: TNetJob) of object;
@@ -24,11 +27,18 @@ type
     { input }
     Q, NewQ: TQso;              { post / update / delete }
     Call, Band, Mode: string;   { lookup }
-    List: TQsoArray;            { import }
+    List: TQsoArray;            { import / flush (the queue) }
     Abort: Boolean;             { import: set by the main thread to stop }
+    SinceId: Int64;             { fetch: 0 = the whole log }
     { output }
     Ok, IsDupe: Boolean;
     Msg: string;
+    Status: Integer;            { post: HTTP status (0 = no answer) }
+    LastId: Int64;              { fetch: pass as SinceId next time }
+    Total: Int64;               { fetch: QSOs on the server (-1 = unknown) }
+    Hz: Int64;                  { radio: the rig's frequency }
+    Source: Integer;            { post: 0 = the form, 1 = WSJT-X }
+    Flags: array of Integer;    { flush: per QSO 1 = sent, 2 = dupe, 3 = rejected, 0 = not sent }
     Qsos: TQsoArray;
     Ids, Names, Grids: TStringList;
     Info: TLookupInfo;
@@ -52,6 +62,7 @@ implementation
 type
   TNetWorker = class(TThread)
   private
+    FLane: Integer;
     FJob: TNetJob;
     procedure CallDone;
     procedure CallProgress;
@@ -62,11 +73,17 @@ type
 
 var
   GLock: TCriticalSection;
-  GWake: TEvent;
-  GQueue: TList;
-  GWorker: TNetWorker;
+  GWake: array[0..1] of TEvent;
+  GQueue: array[0..1] of TList;
+  GWorker: array[0..1] of TNetWorker;
   GPending: Integer;
   GStopped: Boolean;
+
+{ 1 = the slow lane (whole log, import), 0 = everything else }
+function LaneOf(AKind: TNetKind): Integer;
+begin
+  if AKind in [nkFetch, nkImport, nkUpload, nkDeleteMany] then Result := 1 else Result := 0;
+end;
 
 constructor TNetJob.Create(AKind: TNetKind);
 begin
@@ -86,26 +103,30 @@ begin
 end;
 
 procedure NetPost(AJob: TNetJob);
+var
+  L: Integer;
 begin
   if GStopped then
   begin
     AJob.Free;
     Exit;
   end;
-  if GWorker = nil then
+  L := LaneOf(AJob.Kind);
+  if GWorker[L] = nil then
   begin
-    GWorker := TNetWorker.Create(True);
-    GWorker.FreeOnTerminate := True;
-    GWorker.Start;
+    GWorker[L] := TNetWorker.Create(True);
+    GWorker[L].FLane := L;
+    GWorker[L].FreeOnTerminate := True;
+    GWorker[L].Start;
   end;
   Inc(GPending);
   GLock.Enter;
   try
-    GQueue.Add(AJob);
+    GQueue[L].Add(AJob);
   finally
     GLock.Leave;
   end;
-  GWake.SetEvent;
+  GWake[L].SetEvent;
 end;
 
 function NetPending: Integer;
@@ -114,13 +135,16 @@ begin
 end;
 
 procedure NetShutdown;
+var
+  L: Integer;
 begin
   GStopped := True;
-  if GWorker <> nil then
-  begin
-    GWorker.Terminate;
-    GWake.SetEvent;
-  end;
+  for L := 0 to 1 do
+    if GWorker[L] <> nil then
+    begin
+      GWorker[L].Terminate;
+      GWake[L].SetEvent;
+    end;
 end;
 
 { TNetWorker }
@@ -152,11 +176,76 @@ begin
   case J.Kind of
     nkCheck: J.Ok := ApiCheck(J.Msg);
     nkStations: J.Ok := ApiStations(J.Ids, J.Names, J.Grids);
-    nkFetch: J.Ok := ApiFetchLog(J.Qsos, J.Msg);
+    nkFetch:
+      begin
+        J.Ok := ApiFetchLog(J.SinceId, J.Qsos, J.LastId, J.Msg);
+        { the number of QSOs on the server: tells a deletion in Wavelog }
+        J.Total := -1;
+        if J.Ok and not Terminated then ApiCountQsos(J.Total);
+      end;
     nkLookup: J.Ok := ApiLookup(J.Call, J.Band, J.Mode, J.Info);
-    nkPost: J.Ok := ApiPostQso(J.Q, J.Msg, J.IsDupe);
+    nkPost:
+      begin
+        J.Ok := ApiPostQso(J.Q, J.Msg, J.IsDupe);
+        J.Status := ApiLastStatus;
+      end;
+    nkFlush, nkUpload:
+      begin
+        { the queue / the local logbook to the server: stop at the first QSO that
+          gets no answer (still offline) }
+        SetLength(J.Flags, Length(J.List));
+        for I := 0 to High(J.List) do
+          J.Flags[I] := 0;
+        for I := 0 to High(J.List) do
+        begin
+          if Terminated or J.Abort then Break;
+          if (J.Kind = nkUpload) and (I mod 3 = 0) then
+          begin
+            J.Done := I;
+            FJob := J;
+            Synchronize(@CallProgress);
+          end;
+          if ApiPostQso(J.List[I], M, IsD) then
+            J.Flags[I] := 1
+          else if IsD then
+            J.Flags[I] := 2
+          else if (ApiLastStatus >= 400) and (ApiLastStatus < 500) and
+            (ApiLastStatus <> 401) and (ApiLastStatus <> 403) and (ApiLastStatus <> 429) then
+          begin
+            J.Flags[I] := 3;  { the server refuses this QSO: do not send it again and again }
+            J.Msg := M;
+          end
+          else
+          begin
+            J.Msg := M;
+            Break;
+          end;
+        end;
+        J.Ok := True;
+      end;
     nkUpdate: J.Ok := ApiUpdateQso(J.Q, J.NewQ, J.Msg);
     nkDelete: J.Ok := ApiDeleteQso(J.Q, J.Msg);
+    nkRadio:
+      begin
+        J.Ok := ApiRadio(J.Call, J.Hz, J.Mode, J.Q.Power, J.Msg);
+        J.Status := ApiLastStatus;
+      end;
+    nkDeleteMany:
+      begin
+        { several rows of the log table, one request each }
+        for I := 0 to High(J.List) do
+        begin
+          if J.Abort or Terminated then Break;
+          if ApiDeleteQso(J.List[I], M) then
+            Inc(J.NOk)
+          else
+          begin
+            Inc(J.NErr);
+            J.Msg := M;
+          end;
+        end;
+        J.Ok := J.NErr = 0;
+      end;
     nkImport:
       begin
         FS := DefaultFormatSettings;
@@ -211,15 +300,15 @@ var
 begin
   while not Terminated do
   begin
-    GWake.WaitFor(500);
+    GWake[FLane].WaitFor(500);
     repeat
       J := nil;
       GLock.Enter;
       try
-        if GQueue.Count > 0 then
+        if GQueue[FLane].Count > 0 then
         begin
-          J := TNetJob(GQueue[0]);
-          GQueue.Delete(0);
+          J := TNetJob(GQueue[FLane][0]);
+          GQueue[FLane].Delete(0);
         end;
       finally
         GLock.Leave;
@@ -246,15 +335,19 @@ end;
 
 initialization
   GLock := TCriticalSection.Create;
-  GWake := TEvent.Create(nil, False, False, '');
-  GQueue := TList.Create;
+  GWake[0] := TEvent.Create(nil, False, False, '');
+  GWake[1] := TEvent.Create(nil, False, False, '');
+  GQueue[0] := TList.Create;
+  GQueue[1] := TList.Create;
 
 finalization
-  { the worker may still be blocked in a network call; the process exits anyway }
-  if GWorker = nil then
+  { a worker may still be blocked in a network call; the process exits anyway }
+  if (GWorker[0] = nil) and (GWorker[1] = nil) then
   begin
-    GQueue.Free;
-    GWake.Free;
+    GQueue[0].Free;
+    GQueue[1].Free;
+    GWake[0].Free;
+    GWake[1].Free;
     GLock.Free;
   end;
 

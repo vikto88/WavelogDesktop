@@ -10,7 +10,7 @@ unit uLocalDb;
 interface
 
 uses
-  Classes, SysUtils, sqlite3dyn, uApi;
+  Classes, SysUtils, sqlite3dyn, uApi, uSettings;
 
 type
   { a place you work from (local logbook) }
@@ -40,8 +40,21 @@ function DbSaveStation(var St: TDbStation; out AErr: string): Boolean;
 { refused while the station still has QSOs }
 function DbDeleteStation(AId: Int64; out AErr: string): Boolean;
 function DbStationQsos(AId: Int64): Integer;
+{ QSOs of the current station not yet sent to a Wavelog server, oldest first }
+function DbUnsent(out Q: TQsoArray; out AErr: string): Boolean;
+{ mark QSOs (by row id) as sent to Wavelog }
+function DbMarkSent(const AIds: array of Int64): Boolean;
 { ADIF import in one transaction; duplicates are skipped }
 function DbImport(const L: TQsoArray; out NOk, NDup, NSkip: Integer; out AErr: string): Boolean;
+
+const
+  BackupKeep = 10;   { copies of logbook.sqlite that are kept }
+
+{ the folder of the copies: "backup" next to settings.ini }
+function DbBackupDir: string;
+{ a copy of the open logbook: once a day (AForce = now, even if there is one for
+  today). AFile = '' when nothing had to be done. The oldest copies are deleted. }
+function DbBackup(AForce: Boolean; out AFile, AErr: string): Boolean;
 
 implementation
 
@@ -52,7 +65,11 @@ var
 
 const
   QsoCols = 'call, qso_date, time_on, band, mode, freq, rst_sent, rst_rcvd, name, qth, ' +
-    'gridsquare, comment, tx_pwr, dxcc, country, confirmed';
+    'gridsquare, comment, tx_pwr, dxcc, country, confirmed, ' +
+    'prop_mode, sat_name, freq_rx, band_rx, qsl, cqz, ituz, contest_id, stx, srx';
+  { the columns added in 0.9.0 (satellite, QSL, zones, contest) }
+  NewCols: array[0..9] of string = ('prop_mode', 'sat_name', 'freq_rx', 'band_rx', 'qsl',
+    'cqz', 'ituz', 'contest_id', 'stx', 'srx');
 
 function LastErr: string;
 begin
@@ -141,6 +158,8 @@ begin
 end;
 
 function DbOpen(const AFile: string; out AErr: string): Boolean;
+var
+  I: Integer;
 begin
   Result := False;
   DbClose;
@@ -169,6 +188,10 @@ begin
     'name TEXT, callsign TEXT, gridsquare TEXT)', AErr);
   Exec('ALTER TABLE qso ADD COLUMN station_id INTEGER DEFAULT 0', AErr);
   Exec('CREATE INDEX IF NOT EXISTS qso_station ON qso(station_id)', AErr);
+  { 0.9.0: sent to Wavelog ("Send to Wavelog" on the Log tab) }
+  Exec('ALTER TABLE qso ADD COLUMN wl_sent INTEGER DEFAULT 0', AErr);
+  for I := Low(NewCols) to High(NewCols) do
+    Exec('ALTER TABLE qso ADD COLUMN ' + NewCols[I] + ' TEXT DEFAULT ''''', AErr);
   EnsureStation;
   AErr := '';
   Result := True;
@@ -213,7 +236,122 @@ begin
   Result := FileNm;
 end;
 
-function DbLoadAll(out Q: TQsoArray; out AErr: string): Boolean;
+function DbBackupDir: string;
+begin
+  if FileNm <> '' then
+    Result := ExtractFilePath(FileNm) + 'backup' + PathDelim
+  else
+    Result := ExtractFilePath(SettingsFile) + 'backup' + PathDelim;
+end;
+
+function CopyFileTo(const ASrc, ADst: string): Boolean;
+var
+  A, B: TFileStream;
+begin
+  Result := False;
+  try
+    A := TFileStream.Create(ASrc, fmOpenRead or fmShareDenyNone);
+    try
+      B := TFileStream.Create(ADst, fmCreate);
+      try
+        B.CopyFrom(A, 0);
+      finally
+        B.Free;
+      end;
+    finally
+      A.Free;
+    end;
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function DbBackup(AForce: Boolean; out AFile, AErr: string): Boolean;
+var
+  Dir, Day, Nm: string;
+  L: TStringList;
+  SR: TSearchRec;
+  S: psqlite3_stmt;
+  Cnt: Int64;
+  I: Integer;
+begin
+  Result := False;
+  AFile := '';
+  AErr := '';
+  if Db = nil then
+  begin
+    AErr := 'database not open';
+    Exit;
+  end;
+  Dir := DbBackupDir;
+  Day := FormatDateTime('yyyy-mm-dd', Now);
+  Nm := Dir + 'logbook_' + Day + '.sqlite';
+  if FileExists(Nm) then
+  begin
+    if not AForce then
+    begin
+      Result := True;  { today's copy is there }
+      Exit;
+    end;
+    Nm := Dir + 'logbook_' + Day + '_' + FormatDateTime('hhnnss', Now) + '.sqlite';
+  end;
+  if not AForce then
+  begin
+    { an empty logbook is not worth a copy }
+    Cnt := 0;
+    if Prepare('SELECT COUNT(*) FROM qso', S, AErr) then
+    try
+      if sqlite3_step(S) = SQLITE_ROW then Cnt := sqlite3_column_int64(S, 0);
+    finally
+      sqlite3_finalize(S);
+    end;
+    if Cnt = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+  if not ForceDirectories(Dir) then
+  begin
+    AErr := 'cannot create ' + Dir;
+    Exit;
+  end;
+  { VACUUM INTO writes a clean, consistent copy (SQLite 3.27+); a plain file
+    copy is the fallback }
+  if not Exec('VACUUM INTO ''' + StringReplace(Nm, '''', '''''', [rfReplaceAll]) + '''', AErr) then
+  begin
+    if FileExists(Nm) then DeleteFile(Nm);
+    if not CopyFileTo(FileNm, Nm) then
+    begin
+      AErr := 'copy failed: ' + AErr;
+      Exit;
+    end;
+    AErr := '';
+  end;
+  AFile := Nm;
+  Result := True;
+  { keep the newest BackupKeep copies (the names sort by date) }
+  L := TStringList.Create;
+  try
+    if FindFirst(Dir + 'logbook_*.sqlite', faAnyFile, SR) = 0 then
+    try
+      repeat
+        if (SR.Attr and faDirectory) = 0 then L.Add(SR.Name);
+      until FindNext(SR) <> 0;
+    finally
+      FindClose(SR);
+    end;
+    L.Sort;
+    for I := 0 to L.Count - 1 - BackupKeep do
+      DeleteFile(Dir + L[I]);
+  finally
+    L.Free;
+  end;
+end;
+
+{ the QSOs of the current station that match AWhere (extra SQL condition), in AOrder }
+function LoadWhere(const AWhere, AOrder: string; out Q: TQsoArray; out AErr: string): Boolean;
 var
   S: psqlite3_stmt;
   N: Integer;
@@ -225,8 +363,8 @@ begin
     AErr := LastErr;
     Exit;
   end;
-  if not Prepare('SELECT id, ' + QsoCols + ' FROM qso WHERE station_id = ? ' +
-    'ORDER BY qso_date DESC, time_on DESC, id DESC', S, AErr) then Exit;
+  if not Prepare('SELECT id, ' + QsoCols + ' FROM qso WHERE station_id = ? ' + AWhere +
+    ' ORDER BY ' + AOrder, S, AErr) then Exit;
   try
     sqlite3_bind_int64(S, 1, DbCurrentStation);
     N := 0;
@@ -250,12 +388,59 @@ begin
       Q[N].Dxcc := ColS(S, 14);
       Q[N].Country := ColS(S, 15);
       Q[N].Confirmed := sqlite3_column_int64(S, 16) <> 0;
+      Q[N].PropMode := ColS(S, 17);
+      Q[N].SatName := ColS(S, 18);
+      Q[N].FreqRx := ColS(S, 19);
+      Q[N].BandRx := ColS(S, 20);
+      Q[N].Qsl := ColS(S, 21);
+      Q[N].Cqz := ColS(S, 22);
+      Q[N].Ituz := ColS(S, 23);
+      Q[N].ContestId := ColS(S, 24);
+      Q[N].Stx := ColS(S, 25);
+      Q[N].Srx := ColS(S, 26);
       Inc(N);
     end;
     SetLength(Q, N);
     Result := True;
   finally
     sqlite3_finalize(S);
+  end;
+end;
+
+function DbLoadAll(out Q: TQsoArray; out AErr: string): Boolean;
+begin
+  Result := LoadWhere('', 'qso_date DESC, time_on DESC, id DESC', Q, AErr);
+end;
+
+function DbUnsent(out Q: TQsoArray; out AErr: string): Boolean;
+begin
+  Result := LoadWhere('AND (wl_sent IS NULL OR wl_sent = 0)', 'qso_date, time_on, id', Q, AErr);
+end;
+
+function DbMarkSent(const AIds: array of Int64): Boolean;
+var
+  S: psqlite3_stmt;
+  E: string;
+  I: Integer;
+begin
+  Result := False;
+  if (Db = nil) or (Length(AIds) = 0) then Exit;
+  Exec('BEGIN', E);
+  try
+    if not Prepare('UPDATE qso SET wl_sent = 1 WHERE id = ?', S, E) then Exit;
+    try
+      for I := 0 to High(AIds) do
+      begin
+        sqlite3_reset(S);
+        sqlite3_bind_int64(S, 1, AIds[I]);
+        sqlite3_step(S);
+      end;
+      Result := True;
+    finally
+      sqlite3_finalize(S);
+    end;
+  finally
+    if Result then Exec('COMMIT', E) else Exec('ROLLBACK', E);
   end;
 end;
 
@@ -300,6 +485,16 @@ begin
   BindS(S, 14, Q.Dxcc);
   BindS(S, 15, Q.Country);
   sqlite3_bind_int64(S, 16, Ord(Q.Confirmed));
+  BindS(S, 17, Q.PropMode);
+  BindS(S, 18, Q.SatName);
+  BindS(S, 19, Q.FreqRx);
+  BindS(S, 20, Q.BandRx);
+  BindS(S, 21, Q.Qsl);
+  BindS(S, 22, Q.Cqz);
+  BindS(S, 23, Q.Ituz);
+  BindS(S, 24, Q.ContestId);
+  BindS(S, 25, Q.Stx);
+  BindS(S, 26, Q.Srx);
 end;
 
 function InsertOne(var Q: TQso; out AErr: string): Boolean;
@@ -307,11 +502,11 @@ var
   S: psqlite3_stmt;
 begin
   Result := False;
-  if not Prepare('INSERT INTO qso (' + QsoCols + ', station_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    S, AErr) then Exit;
+  if not Prepare('INSERT INTO qso (' + QsoCols + ', station_id) VALUES ' +
+    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', S, AErr) then Exit;
   try
     BindQso(S, Q);
-    sqlite3_bind_int64(S, 17, DbCurrentStation);
+    sqlite3_bind_int64(S, 27, DbCurrentStation);
     if sqlite3_step(S) <> SQLITE_DONE then
     begin
       AErr := LastErr;
@@ -347,10 +542,11 @@ begin
   end;
   if not Prepare('UPDATE qso SET call=?, qso_date=?, time_on=?, band=?, mode=?, freq=?, ' +
     'rst_sent=?, rst_rcvd=?, name=?, qth=?, gridsquare=?, comment=?, tx_pwr=?, dxcc=?, ' +
-    'country=?, confirmed=? WHERE id=?', S, AErr) then Exit;
+    'country=?, confirmed=?, prop_mode=?, sat_name=?, freq_rx=?, band_rx=?, qsl=?, cqz=?, ' +
+    'ituz=?, contest_id=?, stx=?, srx=? WHERE id=?', S, AErr) then Exit;
   try
     BindQso(S, Q);
-    sqlite3_bind_int64(S, 17, Q.Id);
+    sqlite3_bind_int64(S, 27, Q.Id);
     Result := sqlite3_step(S) = SQLITE_DONE;
     if not Result then AErr := LastErr;
   finally

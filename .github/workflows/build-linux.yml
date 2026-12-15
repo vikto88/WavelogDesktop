@@ -21,15 +21,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Lazarus
         run: sudo apt-get update && sudo apt-get install -y lazarus
+      - name: Tests
+        run: sh tests/run-tests.sh
       - name: Build
         run: sh build.sh
       - name: Pack
         run: |
-          VER=$(grep -o "AppVersion = '[^']*'" src/uTheme.pas | cut -d"'" -f2)
+          VER=$(grep -o "AppVersion = '[^']*'" src/uVersion.pas | cut -d"'" -f2)
           N="WavelogDesktop_${VER}"
           mkdir -p "dist/$N"
           cp -r bin/. "dist/$N/"
-          cp install-linux.sh LICENSE README.md "dist/$N/"
+          cp install-linux.sh LICENSE README.md CHANGELOG.md "dist/$N/"
           tar -C dist -czf "${N}_linux-x86_64.tar.gz" "$N"
           echo "PKG=${N}_linux-x86_64.tar.gz" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4

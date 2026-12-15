@@ -17,12 +17,27 @@ type
     Key: string;        { prefix or full call }
     Adif: Integer;
     DFrom, DTo: string; { yyyymmdd, '' = open }
+    Cqz: Integer;       { 0 = as the entity }
+    Cont: string;
+    Lat, Lon: Double;
+    HasPos: Boolean;
+  end;
+
+  { what is known about a callsign }
+  TCtyInfo = record
+    Adif, Cqz: Integer;
+    Name, Cont: string;
+    Lat, Lon: Double;
+    HasPos: Boolean;
   end;
 
   TCtyData = class
   public
     Names: array of string;      { index = ADIF number }
     Deleted: array of Boolean;
+    ECqz: array of Integer;      { per entity: CQ zone, continent, position }
+    ECont: array of string;
+    ELat, ELon: array of Double;
     Prefixes, Exceptions: array of TCtyRule;
     PrefIdx, ExcIdx: TStringList; { sorted keys -> rule index }
     Error: string;
@@ -31,6 +46,10 @@ type
     procedure LoadFrom(const AFile: string);
     { ADate = yyyymmdd ('' = today). False = unknown / maritime mobile }
     function Lookup(const ACall, ADate: string; out AAdif: Integer; out AName: string): Boolean;
+    { also the CQ zone, continent and a position for the map }
+    function LookupEx(const ACall, ADate: string; out AInfo: TCtyInfo): Boolean;
+  private
+    function Resolve(const ACall, ADate: string; out AExc: Boolean; out AIdx: Integer): Boolean;
   end;
 
 var
@@ -43,6 +62,16 @@ implementation
 
 const
   CtyUrl = 'https://github.com/wavelog/dxcc_data/raw/refs/heads/master/cty.xml.gz';
+  { first line of cty.txt; an older file (without zones) is made again }
+  CtyFormat = '; v2';
+
+var
+  DotFS: TFormatSettings;
+
+function F2(const S: string): Double;
+begin
+  Result := StrToFloatDef(S, 0, DotFS);
+end;
 
 { ---------- data ---------- }
 
@@ -70,7 +99,7 @@ procedure TCtyData.LoadFrom(const AFile: string);
 var
   L: TStringList;
   I, P, A, NP, NE: Integer;
-  S, Kind: string;
+  S, Kind, T1, T2: string;
 
   function Fld: string;
   var
@@ -85,6 +114,10 @@ var
 begin
   SetLength(Names, 1000);
   SetLength(Deleted, 1000);
+  SetLength(ECqz, 1000);
+  SetLength(ECont, 1000);
+  SetLength(ELat, 1000);
+  SetLength(ELon, 1000);
   L := TStringList.Create;
   try
     L.LoadFromFile(AFile);
@@ -108,6 +141,10 @@ begin
           begin
             Names[A] := Fld;
             Deleted[A] := (Fld = '1');
+            ECqz[A] := StrToIntDef(Fld, 0);
+            ECont[A] := Fld;
+            ELat[A] := F2(Fld);
+            ELon[A] := F2(Fld);
           end;
         end
         else if (Kind = 'P') or (Kind = 'X') then
@@ -118,6 +155,13 @@ begin
             Prefixes[NP].Adif := StrToIntDef(Fld, 0);
             Prefixes[NP].DFrom := Fld;
             Prefixes[NP].DTo := Fld;
+            Prefixes[NP].Cqz := StrToIntDef(Fld, 0);
+            Prefixes[NP].Cont := Fld;
+            T1 := Fld;
+            T2 := Fld;
+            Prefixes[NP].HasPos := (T1 <> '') and (T2 <> '');
+            Prefixes[NP].Lat := F2(T1);
+            Prefixes[NP].Lon := F2(T2);
             PrefIdx.AddObject(Prefixes[NP].Key, TObject(PtrInt(NP)));
             Inc(NP);
           end
@@ -127,6 +171,13 @@ begin
             Exceptions[NE].Adif := StrToIntDef(Fld, 0);
             Exceptions[NE].DFrom := Fld;
             Exceptions[NE].DTo := Fld;
+            Exceptions[NE].Cqz := StrToIntDef(Fld, 0);
+            Exceptions[NE].Cont := Fld;
+            T1 := Fld;
+            T2 := Fld;
+            Exceptions[NE].HasPos := (T1 <> '') and (T2 <> '');
+            Exceptions[NE].Lat := F2(T1);
+            Exceptions[NE].Lon := F2(T2);
             ExcIdx.AddObject(Exceptions[NE].Key, TObject(PtrInt(NE)));
             Inc(NE);
           end;
@@ -148,7 +199,7 @@ begin
   Result := ((R.DFrom = '') or (R.DFrom <= ADate)) and ((R.DTo = '') or (R.DTo >= ADate));
 end;
 
-{ rule for exactly AKey, valid at ADate; -1 if none }
+{ index of the rule for exactly AKey, valid at ADate; -1 if none }
 function FindRule(AIdx: TStringList; const ARules: array of TCtyRule; const AKey, ADate: string): Integer;
 var
   X, K: Integer;
@@ -162,7 +213,7 @@ begin
     K := PtrInt(AIdx.Objects[X]);
     if Valid(ARules[K], ADate) then
     begin
-      Result := ARules[K].Adif;
+      Result := K;
       Exit;
     end;
     Inc(X);
@@ -170,6 +221,59 @@ begin
 end;
 
 function TCtyData.Lookup(const ACall, ADate: string; out AAdif: Integer; out AName: string): Boolean;
+var
+  Exc: Boolean;
+  X: Integer;
+begin
+  Result := False;
+  AAdif := 0;
+  AName := '';
+  if not Resolve(ACall, ADate, Exc, X) then Exit;
+  if Exc then AAdif := Exceptions[X].Adif else AAdif := Prefixes[X].Adif;
+  if (AAdif <= 0) or (AAdif >= Length(Names)) then Exit;
+  AName := Names[AAdif];
+  Result := AName <> '';
+end;
+
+function TCtyData.LookupEx(const ACall, ADate: string; out AInfo: TCtyInfo): Boolean;
+var
+  Exc: Boolean;
+  X: Integer;
+  R: TCtyRule;
+begin
+  Result := False;
+  AInfo.Adif := 0;
+  AInfo.Cqz := 0;
+  AInfo.Name := '';
+  AInfo.Cont := '';
+  AInfo.Lat := 0;
+  AInfo.Lon := 0;
+  AInfo.HasPos := False;
+  if not Resolve(ACall, ADate, Exc, X) then Exit;
+  if Exc then R := Exceptions[X] else R := Prefixes[X];
+  if (R.Adif <= 0) or (R.Adif >= Length(Names)) or (Names[R.Adif] = '') then Exit;
+  AInfo.Adif := R.Adif;
+  AInfo.Name := Names[R.Adif];
+  AInfo.Cqz := R.Cqz;
+  if AInfo.Cqz = 0 then AInfo.Cqz := ECqz[R.Adif];
+  AInfo.Cont := R.Cont;
+  if AInfo.Cont = '' then AInfo.Cont := ECont[R.Adif];
+  if R.HasPos then
+  begin
+    AInfo.Lat := R.Lat;
+    AInfo.Lon := R.Lon;
+    AInfo.HasPos := True;
+  end
+  else if (ELat[R.Adif] <> 0) or (ELon[R.Adif] <> 0) then
+  begin
+    AInfo.Lat := ELat[R.Adif];
+    AInfo.Lon := ELon[R.Adif];
+    AInfo.HasPos := True;
+  end;
+  Result := True;
+end;
+
+function TCtyData.Resolve(const ACall, ADate: string; out AExc: Boolean; out AIdx: Integer): Boolean;
 var
   C, D, Base, A, B: string;
   Parts: TStringList;
@@ -195,8 +299,8 @@ var
 
 begin
   Result := False;
-  AAdif := 0;
-  AName := '';
+  AExc := True;
+  AIdx := -1;
   C := UpperCase(Trim(ACall));
   if C = '' then Exit;
   D := ADate;
@@ -230,12 +334,15 @@ begin
       Parts.Free;
     end;
     R := FindRule(ExcIdx, Exceptions, Base, D);
-    if R < 0 then R := ByPrefix(Base);
+    if R < 0 then
+    begin
+      AExc := False;
+      R := ByPrefix(Base);
+    end;
   end;
-  if (R <= 0) or (R >= Length(Names)) then Exit;
-  AAdif := R;
-  AName := Names[R];
-  Result := AName <> '';
+  if R < 0 then Exit;
+  AIdx := R;
+  Result := True;
 end;
 
 { ---------- download + conversion ---------- }
@@ -301,12 +408,16 @@ var
     begin
       E := PosEx(AClose, S, P);
       if E = 0 then Break;
+      { + CQ zone, continent, latitude, longitude }
       if AKind = 'E' then
         Out_.Add('E'#9 + Tag(S, 'adif', P, E) + #9 + XmlText(Tag(S, 'name', P, E)) + #9 +
-          IfThen(Tag(S, 'deleted', P, E) = 'true', '1', '0'))
+          IfThen(Tag(S, 'deleted', P, E) = 'true', '1', '0') + #9 + Tag(S, 'cqz', P, E) + #9 +
+          Tag(S, 'cont', P, E) + #9 + Tag(S, 'lat', P, E) + #9 + Tag(S, 'long', P, E))
       else
         Out_.Add(AKind + #9 + XmlText(Tag(S, 'call', P, E)) + #9 + Tag(S, 'adif', P, E) + #9 +
-          XmlDate(Tag(S, 'start', P, E)) + #9 + XmlDate(Tag(S, 'end', P, E)));
+          XmlDate(Tag(S, 'start', P, E)) + #9 + XmlDate(Tag(S, 'end', P, E)) + #9 +
+          Tag(S, 'cqz', P, E) + #9 + Tag(S, 'cont', P, E) + #9 + Tag(S, 'lat', P, E) + #9 +
+          Tag(S, 'long', P, E));
       P := PosEx(AOpen, S, E);
     end;
   end;
@@ -331,7 +442,7 @@ begin
   if Q = 0 then raise Exception.Create('cty.xml: unexpected file');
   Out_ := TStringList.Create;
   try
-    Out_.Add('; Club Log country file (via the Wavelog dxcc_data mirror)');
+    Out_.Add(CtyFormat + ' Club Log country file (via the Wavelog dxcc_data mirror)');
     Section('<entity>', '</entity>', 'E');
     Section('<exception ', '</exception>', 'X');
     Section('<prefix ', '</prefix>', 'P');
@@ -339,6 +450,27 @@ begin
     Out_.SaveToFile(AOut);
   finally
     Out_.Free;
+  end;
+end;
+
+{ cty.txt of 0.9.0 and later (with zones and positions) }
+function NewFormat(const AFile: string): Boolean;
+var
+  F: TextFile;
+  S: string;
+begin
+  Result := False;
+  try
+    AssignFile(F, AFile);
+    Reset(F);
+    try
+      ReadLn(F, S);
+      Result := Copy(S, 1, Length(CtyFormat)) = CtyFormat;
+    finally
+      CloseFile(F);
+    end;
+  except
+    Result := False;
   end;
 end;
 
@@ -353,7 +485,8 @@ begin
   try
     ForceDirectories(FDir);
     { refresh about once a month (new DXpeditions, new prefixes) }
-    Need := not FileExists(Txt) or (Now - FileDateToDateTime(FileAge(Txt)) > 30);
+    Need := not FileExists(Txt) or (Now - FileDateToDateTime(FileAge(Txt)) > 30) or
+      not NewFormat(Txt);
     if Need then
     begin
       Gz := FDir + 'cty.xml.gz';
@@ -409,6 +542,10 @@ begin
   T.FreeOnTerminate := True;
   T.Start;
 end;
+
+initialization
+  DotFS := DefaultFormatSettings;
+  DotFS.DecimalSeparator := '.';
 
 finalization
   FreeAndNil(Cty);

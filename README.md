@@ -23,32 +23,40 @@ Free Pascal + Lazarus, интерфейс нарисован самой прог
 
 Сборка сделана на Ubuntu 22.04 и запускается на дистрибутивах того же возраста и новее. На более старых соберите программу сами.
 
-Собрать из исходников: см. [BUILD.md](BUILD.md).
+Собрать из исходников: см. [BUILD.md](BUILD.md). Что нового в версиях: [CHANGELOG.md](CHANGELOG.md).
 
-## Возможности (v0.8.5)
+## Возможности (v0.9.0)
 
-- Два режима: с сервером Wavelog или локальный журнал без сервера (SQLite, страна по позывному из файла Club Log)
-- Станции локального журнала: несколько мест работы (название, позывной, локатор), журнал и дубли — по выбранной станции, в экспорт ADIF добавляются STATION_CALLSIGN и MY_GRIDSQUARE
-- Звуковые сигналы при новой стране (DXCC) и дубле; вкладка «Сервис»: проверка обновлений (JSON или GitHub Releases API), папка данных, журнал ошибок errors.log
-- Кнопки со значками QRZ, HamQTH, eQSL и Club Log рядом с полем «Имя» — страница набранного позывного (Club Log — поиск вашего позывного в его журнале)
-- Под формой ввода — полоса-подсказка о позывном (уже работали / дубль, азимут и расстояние, время и день/ночь у корреспондента, город, страна, новые DXCC и локаторы) и таблица связей за сеанс (или всех связей с набранным позывным)
-- Прохождение: карта мира с днём, сумерками и ночью (линия терминатора), положением солнца, вашим QTH, корреспондентом (его позывной и места, откуда вы с ним уже работали, по локаторам из журнала) и коротким путём до него — справа от формы, когда окно развёрнуто
-- Прохождение по диапазонам: цветная полоска под кнопками диапазонов (зелёный — хорошее, жёлтый — среднее, красный — плохое), SFI, A и K-индекс; данные hamqsl.com (Paul Herrman, N0NBH), обновляются каждые 30 минут
-- Запись QSO через Wavelog API v1 и v2 (версия определяется по ключу: `wl2_…` — v2); вся работа с сервером в отдельном потоке, окно не подвисает
-- Проверка дублей, новая страна / диапазон / локатор
-- Диапазоны 160m … 70cm и 23cm; кнопки диапазонов (какие показывать — в настройках), вызывные частоты SSB/AM и FM и список частых частот для каждого диапазона; последние частота и режим запоминаются
-- В поля частоты, RST, мощности, даты и времени можно ввести только цифры; запятая сама меняется на точку
-- Журнал: правка и удаление связей (только API v2), экспорт ADIF и CSV, импорт ADIF, автообновление
-- Карта: границы стран, сетка локаторов, сработанные квадраты и страны, города, город под локатором, фильтр по диапазону
-- При вводе локатора QTH заполняется городом под этим локатором
-- Статистика журнала (периоды, активность, диапазоны, страны, виды излучения, часы) , таблица DXCC по диапазонам (W — работали, C — подтверждено) и отдельная вкладка «Карта»
-- Компактный режим (F6): узкое окно поверх всех окон (отключается), с регулируемой прозрачностью
-- Настройки интерфейса: какие блоки показывать в главном окне, какие поля очищать после записи связи
-- Запоминание положения и размера окна, масштаб интерфейса 100–150 %, автозапуск с системой; запускается только одна копия программы
-- Горячие клавиши, настраиваются в настройках (F1 — список)
-- Тёмная и светлая темы, русский и английский языки
+**Журнал и связь с Wavelog**
+- Два режима: с сервером Wavelog (API v1 и v2, версия определяется по ключу: `wl2_…` — v2) или локальный журнал без сервера (SQLite, страна по позывному из файла Club Log)
+- Связь не теряется: если Wavelog не отвечает, она ждёт в очереди (`outbox.adi`) и уходит сама, когда сервер снова на связи
+- Локальный журнал отправляется в Wavelog одной кнопкой («Журнал → Отправить в Wavelog»), уже отправленные связи второй раз не уходят
+- Журнал докачивает только новые связи; удалённые в Wavelog связи пропадают и из программы
+- Вкладка «Журнал»: поиск, фильтры (диапазон, режим, период, без подтверждений), сортировка по любому столбцу, выделение нескольких связей (удалить, экспорт ADIF/CSV), столбец QSL (L — LoTW, E — eQSL, P — бумажная), правка и удаление (API v2 или локально), импорт ADIF
+- Ежедневная копия локального журнала (10 последних), проверка часов ПК по серверу (важно для FT8)
 
-Не сделано: управление трансивером (CAT/rigctld).
+**Ввод связи**
+- Подсказки под формой: уже работали / дубль, новая страна, диапазон, локатор, подтверждено ли на этом диапазоне, азимут и расстояние, время и день/ночь у корреспондента
+- Позывные из журнала по мере ввода (↓ — выбрать), история позывных (↑ / ↓)
+- Свой список режимов (JS8, Q65, MSK144, SSTV, DMR, C4FM …) с RST по умолчанию; FT4, JS8, PSK31, DMR уходят в ADIF как подвиды (SUBMODE)
+- Шаблоны на клавишах (по умолчанию Shift+F1…F8): RST и комментарий одним нажатием
+- Диапазоны 160m … 23cm, 13cm и 3cm; спутники (PROP_MODE, SAT_NAME): для QO-100 программа сама записывает частоты приёма и передачи
+- Режим контеста: порядковые номера и обмен (STX/SRX), повторы в контесте подсвечиваются
+
+**Трансивер и цифровые режимы**
+- CAT: hamlib rigctld (Windows и Linux), OmniRig (Windows) или CI-V напрямую через COM-порт (Icom IC-7300, IC-705, IC-706MkIIG …) — частота и режим берутся из трансивера, кнопки диапазонов и режимов перестраивают его; частота уходит и в Wavelog (`api/radio`)
+- WSJT-X, JTDX, MSHV по UDP: позывной корреспондента — в форму, записанная там связь сразу записывается и здесь
+
+**DX-кластер, дипломы, карта**
+- DX-кластер (telnet: DXSpider, CC Cluster, Reverse Beacon Network): новая страна — красным, новый диапазон — оранжевым, уже работали — серым; двойной щелчок — в форму и на трансивер; свежие споты — точками на карте серой линии
+- Статистика, таблицы дипломов по диапазонам: DXCC, зоны CQ и ITU, префиксы WPX, квадраты VUCC (W — работали, C — подтверждено)
+- Карта серой линии рядом с формой (день, сумерки, ночь, солнце, корреспондент, короткий путь) и прохождение по диапазонам (hamqsl.com); вкладка «Карта»: страны, локаторы, города
+
+**Интерфейс**
+- Тёмная и светлая темы, русский и английский языки (перевод — в `lang/*.txt`), масштаб 100–150 %
+- Компактный режим поверх всех окон с прозрачностью, запоминание окна, автозапуск, одна копия программы
+- Горячие клавиши настраиваются (F1 — список), звуки при новой стране и дубле, проверка обновлений
+- Ключ API не хранится открытым текстом: в установленной программе на Windows он зашифрован средствами Windows (DPAPI); в портативной копии (флешка) и на Linux скрыт так, чтобы работать на любом ПК (на Linux `settings.ini` к тому же доступен только владельцу)
 
 Автор: Виктор, [UK8APK](https://www.qrz.ru/db/UK8APK). Лицензия — [MIT](LICENSE).
 
@@ -57,6 +65,36 @@ Free Pascal + Lazarus, интерфейс нарисован самой прог
 
 Значки QRZ.com, HamQTH, eQSL и Club Log на кнопках профилей — значки этих сайтов (`icons/services`), принадлежат их владельцам и служат только ссылками на их страницы.
 Прохождение по диапазонам и солнечные индексы — [hamqsl.com](https://www.hamqsl.com/solar.html), Paul Herrman, N0NBH.
-Страна по позывному в локальном режиме — файл Club Log cty.xml из [wavelog/dxcc_data](https://github.com/wavelog/dxcc_data).
+Страна по позывному в локальном режиме и в DX-кластере — файл Club Log cty.xml из [wavelog/dxcc_data](https://github.com/wavelog/dxcc_data).
+Споты скиммеров — [Reverse Beacon Network](https://www.reversebeacon.net).
 `sqlite3.dll` — [SQLite](https://www.sqlite.org) (общественное достояние), собрана для работы на Windows XP, см. `sqlite-xp/README.md`.
 OpenSSL в сборке для Windows — [OpenSSL 1.0.2u](https://www.openssl.org), лицензия OpenSSL (текст в `OpenSSL-LICENSE.txt` в архиве).
+
+## English
+
+Wavelog Desktop is a desktop logging client for [Wavelog](https://www.wavelog.org/). One program and one interface for Windows XP … 11 (32-bit build) and Linux. Written in Free Pascal / Lazarus; no external packages.
+
+**Install.** Download a build from [Releases](https://github.com/vikto88/WavelogDesktop/releases):
+- Windows: `WavelogDesktop_x.x.x_win32.zip` — unzip anywhere and run `WavelogDesktop.exe` (XP needs SP3; `sqlite3.dll` and OpenSSL are included). An empty `settings.ini` next to the exe makes it portable.
+- Linux (x86_64): `WavelogDesktop_x.x.x_linux-x86_64.tar.gz` — unpack and run `WavelogDesktop`; `sh install-linux.sh` adds it to the menu. Needs GTK2, SQLite and OpenSSL (`sudo apt install libgtk2.0-0 libsqlite3-0 libssl-dev`, or `sudo pacman -S gtk2 sqlite openssl`).
+
+The interface language is chosen in Settings → Interface (English and Russian; more languages are text files in `lang/`).
+
+**Features (0.9.0)**
+- Wavelog API v1 and v2 (detected from the key), or a local SQLite logbook without a server; the local logbook can be uploaded to Wavelog later
+- QSOs are never lost: when Wavelog does not answer they wait in a queue and are sent automatically
+- Incremental log download, deletions in Wavelog are noticed
+- Log tab: search, filters, sorting, multi-select, QSL column (LoTW / eQSL / paper), edit / delete, ADIF and CSV export, ADIF import
+- Entry form hints: worked before / dupe, new DXCC / band / grid, confirmed on this band, bearing and distance, his local time
+- Callsign suggestions from the log and callsign history, custom mode list with default RST, key templates (RST + comment)
+- 160m … 3cm, satellites (QO-100 uplink / downlink filled in automatically), contest mode (serial numbers, exchange, contest dupes)
+- CAT: hamlib rigctld, OmniRig (Windows) or direct Icom CI-V over a COM port; the rig frequency is also sent to Wavelog (`api/radio`)
+- WSJT-X / JTDX / MSHV over UDP: the DX call goes to the form, logged QSOs are logged here too
+- DX cluster (DXSpider, CC Cluster, Reverse Beacon Network) with new-country / new-band colours; double click fills the form and tunes the rig
+- Award tables per band: DXCC, CQ and ITU zones, WPX, VUCC; statistics; world map; grey line map with band conditions
+- Dark and light themes, scaling 100–150 %, compact always-on-top window, configurable hot keys
+- The API key is never stored as plain text: Windows DPAPI for the installed program; hidden (works on any PC) in a portable copy and on Linux, where `settings.ini` is also readable by its owner only
+
+Building from source: [BUILD.md](BUILD.md) (in Russian; in short: Lazarus 2.2.6 32-bit + `build.bat`, or `sudo apt install lazarus && sh build.sh`). Changes: [CHANGELOG.md](CHANGELOG.md).
+
+Author: Victor, [UK8APK](https://www.qrz.com/db/UK8APK). License: [MIT](LICENSE).

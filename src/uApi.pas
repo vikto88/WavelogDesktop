@@ -15,12 +15,20 @@ interface
 
 uses
   Classes, SysUtils, StrUtils, fphttpclient, opensslsockets, httpprotocol,
-  fpjson, jsonparser, LazUTF8, uSettings;
+  fpjson, jsonparser, LazUTF8, DateUtils, uSettings, uVersion;
 
 type
   TQso = record
     Call, QDate, QTime, Band, Mode, RstS, RstR: string;
     Name, Qth, Freq, Comment, Locator, Power, Dxcc, Country: string;
+    { propagation (SAT, ES, TR ...), satellite; receive frequency / band (QO-100) }
+    PropMode, SatName, FreqRx, BandRx: string;
+    { confirmations received: P = paper QSL, L = LoTW, E = eQSL }
+    Qsl: string;
+    { zones (Wavelog sends them; locally the CQ zone comes from the country file) }
+    Cqz, Ituz: string;
+    { contest: ADIF contest id, exchange sent / received }
+    ContestId, Stx, Srx: string;
     { paper QSL, LoTW or eQSL received }
     Confirmed: Boolean;
     { row id in the local logbook (mode without a server), 0 otherwise }
@@ -34,21 +42,42 @@ type
     DxccId: Integer;
     { from earlier QSOs in your log (or the callbook, API v2) }
     Name, Grid, Qth: string;
+    Cqz: Integer;   { from the country file (local logbook), 0 = unknown }
   end;
 
 function UseV2: Boolean;
 function BandFromFreq(AMHz: Double): string;
 function BuildAdif(const Q: TQso): string;
 function ParseAdif(const S: string): TQsoArray;
+{ ADIF keeps some modes as a submode of a family: FT4 = MODE MFSK + SUBMODE FT4,
+  PSK31 = PSK / PSK31, DMR = DIGITALVOICE / DMR. AMain = '' for an unknown name. }
+procedure AdifModeOf(const AName: string; out AMain, ASub: string);
 
 function ApiCheck(out Msg: string): Boolean;
 function ApiPostQso(const Q: TQso; out Msg: string; out IsDupe: Boolean): Boolean;
-function ApiFetchLog(out Qsos: TQsoArray; out Msg: string): Boolean;
+{ ASinceId = 0: the whole log; otherwise only QSOs added on the server after that
+  id (the server's own counter). ALastId: what to pass next time. }
+function ApiFetchLog(ASinceId: Int64; out Qsos: TQsoArray; out ALastId: Int64;
+  out Msg: string): Boolean;
+{ newest first (by date and time) }
+{ how many QSOs the server has: v2 - this station, v1 - the active logbook
+  (the statistics call). -1 when unknown. Used to notice QSOs deleted in Wavelog. }
+function ApiCountQsos(out ATotal: Int64): Boolean;
+{ the rig's frequency / mode for Wavelog's CAT box and bandmap (api/radio) }
+function ApiRadio(const AName: string; AHz: Int64; const AMode, APower: string;
+  out Msg: string): Boolean;
+procedure SortNewestFirst(const AAll: TQsoArray; out AOut: TQsoArray);
+{ HTTP status of the last request in THIS thread (0 = no answer at all) }
+function ApiLastStatus: Integer;
 function ApiStations(AIds, ANames, AGrids: TStrings): Boolean;
 
 var
   { station callsigns, in the order of the last ApiStations call }
   StationCalls: TStringList;
+  { PC clock check: server time minus PC time in seconds (from the HTTP "Date"
+    header of the last answer) and when that was measured (0 = never) }
+  ServerClockDiff: Double = 0;
+  ServerClockAt: TDateTime = 0;
 function ApiLookup(const ACall, ABand, AMode: string; out Info: TLookupInfo): Boolean;
 { edit / delete need API v2: the QSO is found on the server by call + date + time }
 function ApiUpdateQso(const AOld, ANew: TQso; out Msg: string): Boolean;
@@ -56,9 +85,48 @@ function ApiDeleteQso(const Q: TQso; out Msg: string): Boolean;
 
 implementation
 
+threadvar
+  { set while the whole log is downloaded (in that worker thread only) }
+  LongRequest: Boolean;
+  LastStatus: Integer;
+
+function ApiLastStatus: Integer;
+begin
+  Result := LastStatus;
+end;
+
+{ "Tue, 15 Dec 2026 05:30:00 GMT" -> UTC time; 0 when it cannot be read }
+function ParseHttpDate(const S: string): TDateTime;
+const
+  Mon: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul',
+    'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
 var
-  { set while the whole log is downloaded (network worker thread only) }
-  LongRequest: Boolean = False;
+  L: TStringList;
+  M, D, Y, H, N, Sec: Integer;
+  T: string;
+begin
+  Result := 0;
+  L := TStringList.Create;
+  try
+    L.Delimiter := ' ';
+    L.StrictDelimiter := True;
+    L.DelimitedText := Trim(S);
+    if L.Count < 5 then Exit;
+    D := StrToIntDef(L[1], 0);
+    M := 0;
+    for N := 1 to 12 do
+      if SameText(L[2], Mon[N]) then M := N;
+    Y := StrToIntDef(L[3], 0);
+    T := L[4];
+    H := StrToIntDef(Copy(T, 1, 2), -1);
+    N := StrToIntDef(Copy(T, 4, 2), -1);
+    Sec := StrToIntDef(Copy(T, 7, 2), -1);
+    if (M = 0) or (D < 1) or (Y < 2000) or (H < 0) or (N < 0) or (Sec < 0) then Exit;
+    if not TryEncodeDateTime(Y, M, D, H, N, Sec, 0, Result) then Result := 0;
+  finally
+    L.Free;
+  end;
+end;
 
 
 function UseV2: Boolean;
@@ -84,7 +152,9 @@ begin
   else if (AMHz >= 50.0) and (AMHz <= 54.0) then Result := '6m'
   else if (AMHz >= 144.0) and (AMHz <= 148.0) then Result := '2m'
   else if (AMHz >= 430.0) and (AMHz <= 440.0) then Result := '70cm'
-  else if (AMHz >= 1240.0) and (AMHz <= 1300.0) then Result := '23cm';
+  else if (AMHz >= 1240.0) and (AMHz <= 1300.0) then Result := '23cm'
+  else if (AMHz >= 2300.0) and (AMHz <= 2450.0) then Result := '13cm'
+  else if (AMHz >= 10000.0) and (AMHz <= 10500.0) then Result := '3cm';
 end;
 
 { ---------- ADIF ---------- }
@@ -122,13 +192,88 @@ begin
     Result := '<' + AName + '_INTL:' + IntToStr(UTF8Length(AValue)) + '>' + AValue;
 end;
 
-function BuildAdif(const Q: TQso): string;
+const
+  { submode=family (ADIF 3.1 mode table); the others are modes of their own }
+  SubModes: array[0..29] of string = (
+    'FT4=MFSK', 'JS8=MFSK', 'Q65=MFSK', 'FST4=MFSK', 'FST4W=MFSK', 'MFSK4=MFSK',
+    'MFSK8=MFSK', 'MFSK11=MFSK', 'MFSK16=MFSK', 'MFSK22=MFSK', 'MFSK31=MFSK',
+    'MFSK32=MFSK', 'MFSK64=MFSK', 'FSQCALL=MFSK',
+    'PSK31=PSK', 'PSK63=PSK', 'PSK125=PSK', 'PSK250=PSK', 'BPSK31=PSK', 'QPSK31=PSK',
+    'QPSK63=PSK', 'PSK10=PSK',
+    'C4FM=DIGITALVOICE', 'DMR=DIGITALVOICE', 'DSTAR=DIGITALVOICE', 'FREEDV=DIGITALVOICE',
+    'M17=DIGITALVOICE', 'USB=SSB', 'LSB=SSB', 'VARA HF=DYNAMIC');
+
+procedure AdifModeOf(const AName: string; out AMain, ASub: string);
+var
+  I, P: Integer;
+  U: string;
 begin
+  AMain := '';
+  ASub := '';
+  U := UpperCase(Trim(AName));
+  for I := Low(SubModes) to High(SubModes) do
+  begin
+    P := Pos('=', SubModes[I]);
+    if Copy(SubModes[I], 1, P - 1) = U then
+    begin
+      AMain := Copy(SubModes[I], P + 1, MaxInt);
+      ASub := U;
+      Exit;
+    end;
+  end;
+end;
+
+{ a family whose submode is the name people use (MFSK + FT4 -> "FT4");
+  SSB + USB stays "SSB" }
+function ShowSubMode(const AMain: string): Boolean;
+var
+  U: string;
+begin
+  U := UpperCase(AMain);
+  Result := (U = 'MFSK') or (U = 'PSK') or (U = 'DIGITALVOICE') or (U = 'DYNAMIC');
+end;
+
+{ a contest exchange: a number goes to STX / SRX, anything else to STX_STRING / SRX_STRING }
+function Exch(const AName, AValue: string): string;
+var
+  I: Integer;
+  Num: Boolean;
+begin
+  Result := '';
+  if AValue = '' then Exit;
+  Num := Length(AValue) <= 6;
+  for I := 1 to Length(AValue) do
+    if not (AValue[I] in ['0'..'9']) then Num := False;
+  if Num then Result := AF(AName, IntToStr(StrToIntDef(AValue, 0)))
+  else Result := AF(AName + '_STRING', AValue);
+end;
+
+function YesIf(const AName: string; AYes: Boolean): string;
+begin
+  if AYes then Result := AF(AName, 'Y') else Result := '';
+end;
+
+function BuildAdif(const Q: TQso): string;
+var
+  M, Sub: string;
+begin
+  AdifModeOf(Q.Mode, M, Sub);
+  if M = '' then
+  begin
+    M := Q.Mode;
+    Sub := '';
+  end;
   Result := AF('CALL', Q.Call) + AF('QSO_DATE', Q.QDate) + AF('TIME_ON', Q.QTime)
-    + AF('BAND', Q.Band) + AF('FREQ', Q.Freq) + AF('MODE', Q.Mode)
+    + AF('BAND', Q.Band) + AF('FREQ', Q.Freq) + AF('MODE', M) + AF('SUBMODE', Sub)
     + AF('RST_SENT', Q.RstS) + AF('RST_RCVD', Q.RstR)
     + AF('GRIDSQUARE', Q.Locator) + AF('TX_PWR', Q.Power)
     + AFI('NAME', Q.Name) + AFI('QTH', Q.Qth) + AFI('COMMENT', Q.Comment)
+    + AF('PROP_MODE', Q.PropMode) + AF('SAT_NAME', Q.SatName)
+    + AF('FREQ_RX', Q.FreqRx) + AF('BAND_RX', Q.BandRx)
+    + AF('CQZ', Q.Cqz) + AF('ITUZ', Q.Ituz) + AF('CONTEST_ID', Q.ContestId)
+    + Exch('STX', Q.Stx) + Exch('SRX', Q.Srx)
+    + YesIf('QSL_RCVD', Pos('P', Q.Qsl) > 0) + YesIf('LOTW_QSL_RCVD', Pos('L', Q.Qsl) > 0)
+    + YesIf('EQSL_QSL_RCVD', Pos('E', Q.Qsl) > 0)
     + '<EOR>';
 end;
 
@@ -149,6 +294,16 @@ begin
   Q.Power := '';
   Q.Dxcc := '';
   Q.Country := '';
+  Q.PropMode := '';
+  Q.SatName := '';
+  Q.FreqRx := '';
+  Q.BandRx := '';
+  Q.Qsl := '';
+  Q.Cqz := '';
+  Q.Ituz := '';
+  Q.ContestId := '';
+  Q.Stx := '';
+  Q.Srx := '';
   Q.Confirmed := False;
   Q.Id := 0;
 end;
@@ -185,7 +340,28 @@ begin
   else if AName = 'DXCC' then Q.Dxcc := AValue
   else if (AName = 'QSL_RCVD') or (AName = 'LOTW_QSL_RCVD') or (AName = 'EQSL_QSL_RCVD') then
   begin
-    if UpperCase(Trim(AValue)) = 'Y' then Q.Confirmed := True;
+    if UpperCase(Trim(AValue)) = 'Y' then
+    begin
+      Q.Confirmed := True;
+      if AName = 'QSL_RCVD' then Q.Qsl := Q.Qsl + 'P'
+      else if AName = 'LOTW_QSL_RCVD' then Q.Qsl := Q.Qsl + 'L'
+      else Q.Qsl := Q.Qsl + 'E';
+    end;
+  end
+  else if AName = 'PROP_MODE' then Q.PropMode := UpperCase(Trim(AValue))
+  else if AName = 'SAT_NAME' then Q.SatName := Trim(AValue)
+  else if AName = 'FREQ_RX' then Q.FreqRx := AValue
+  else if AName = 'BAND_RX' then Q.BandRx := LowerCase(AValue)
+  else if AName = 'CQZ' then Q.Cqz := Trim(AValue)
+  else if AName = 'ITUZ' then Q.Ituz := Trim(AValue)
+  else if AName = 'CONTEST_ID' then Q.ContestId := Trim(AValue)
+  else if (AName = 'STX') or (AName = 'STX_STRING') then
+  begin
+    if Q.Stx = '' then Q.Stx := Trim(AValue);
+  end
+  else if (AName = 'SRX') or (AName = 'SRX_STRING') then
+  begin
+    if Q.Srx = '' then Q.Srx := Trim(AValue);
   end
   else if (AName = 'COUNTRY') or (AName = 'COUNTRY_INTL') then
   begin
@@ -208,11 +384,12 @@ end;
 function ParseAdif(const S: string): TQsoArray;
 var
   P, N, Gt, Colon, C2, Len, Bytes, Cnt: Integer;
-  Tag, Nm, Rest, Val: string;
+  Tag, Nm, Rest, Val, Sub: string;
   Q: TQso;
 begin
-  SetLength(Result, 0);
+  Result := nil;
   Cnt := 0;
+  Sub := '';
   ClearQso(Q);
   P := 1;
   N := Length(S);
@@ -242,10 +419,14 @@ begin
     if Nm = 'EOH' then
     begin
       ClearQso(Q);
+      Sub := '';
       Continue;
     end;
     if Nm = 'EOR' then
     begin
+      { Wavelog sends FT4 as MODE MFSK + SUBMODE FT4 }
+      if (Sub <> '') and ShowSubMode(Q.Mode) then Q.Mode := UpperCase(Sub);
+      Sub := '';
       if Q.Call <> '' then
       begin
         SetLength(Result, Cnt + 1);
@@ -263,7 +444,8 @@ begin
         Bytes := Len;
       Val := Copy(S, P, Bytes);
       Inc(P, Bytes);
-      AssignField(Q, Nm, Val);
+      if Nm = 'SUBMODE' then Sub := Trim(Val)
+      else AssignField(Q, Nm, Val);
     end;
   end;
 end;
@@ -296,6 +478,7 @@ function HttpDo(const AMethod, AUrl, ABody: string; out AResp, AMsg: string;
 var
   C: TFPHTTPClient;
   Resp, Req: TStringStream;
+  SrvT, T0, Mid: TDateTime;
 begin
   Result := False;
   AResp := '';
@@ -310,7 +493,7 @@ begin
       { the whole log: the server may need much longer than for one QSO }
       if LongRequest and (C.IOTimeout < 60000) then C.IOTimeout := 60000;
       C.AllowRedirect := True;
-      C.AddHeader('User-Agent', 'WavelogDesktop/0.5');
+      C.AddHeader('User-Agent', 'WavelogDesktop/' + AppVersion);
       C.AddHeader('Accept', 'application/json');
       if UseV2 then
         C.AddHeader('Authorization', 'Bearer ' + Trim(Cfg.ApiKey));
@@ -320,15 +503,28 @@ begin
         Req := TStringStream.Create(ABody);
         C.RequestBody := Req;
       end;
+      T0 := Now;
       C.HTTPMethod(AMethod, AUrl, Resp,
         [200, 201, 202, 204, 400, 401, 403, 404, 405, 409, 422, 429, 500]);
       AResp := Resp.DataString;
       AStatus := C.ResponseStatusCode;
       Result := True;
+      { the server's clock: is the PC clock right? (FT8 needs it within a second or two) }
+      { only quick answers: in a long download the header is old by the time it ends;
+        the header has whole seconds, so the middle of the request is compared }
+      SrvT := ParseHttpDate(C.GetHeader(C.ResponseHeaders, 'Date'));
+      if (SrvT > 0) and (MilliSecondsBetween(Now, T0) < 1500) then
+      begin
+        Mid := LocalTimeToUniversal(T0 + (Now - T0) / 2);
+        ServerClockDiff := SecondSpan(SrvT + 0.5 / 86400, Mid);
+        if SrvT + 0.5 / 86400 < Mid then ServerClockDiff := -ServerClockDiff;
+        ServerClockAt := Now;
+      end;
     except
       on E: Exception do
         AMsg := E.Message;
     end;
+    LastStatus := AStatus;
   finally
     Req.Free;
     Resp.Free;
@@ -639,6 +835,19 @@ begin
   end;
 end;
 
+procedure AddExch(O: TJSONObject; const AName, AValue: string);
+var
+  I: Integer;
+  Num: Boolean;
+begin
+  if AValue = '' then Exit;
+  Num := Length(AValue) <= 6;
+  for I := 1 to Length(AValue) do
+    if not (AValue[I] in ['0'..'9']) then Num := False;
+  if Num then O.Add(AName, StrToIntDef(AValue, 0))
+  else O.Add(AName + '_string', AValue);
+end;
+
 function PostQsoV2(const Q: TQso; out Msg: string; out IsDupe: Boolean): Boolean;
 var
   O: TJSONObject;
@@ -671,6 +880,15 @@ begin
     if Q.Qth <> '' then O.Add('qth', Q.Qth);
     if Q.Comment <> '' then O.Add('comment', Q.Comment);
     if Q.Power <> '' then O.Add('tx_pwr', Q.Power);
+    { satellite / propagation, contest (any ADIF field is taken by v2) }
+    if Q.PropMode <> '' then O.Add('prop_mode', Q.PropMode);
+    if Q.SatName <> '' then O.Add('sat_name', Q.SatName);
+    if Q.BandRx <> '' then O.Add('band_rx', Q.BandRx);
+    F := StrToFloatDef(Q.FreqRx, 0, FS);
+    if F > 0 then O.Add('freq_rx', Int64(Round(F * 1000000)));
+    if Q.ContestId <> '' then O.Add('contest_id', Q.ContestId);
+    AddExch(O, 'stx', Q.Stx);
+    AddExch(O, 'srx', Q.Srx);
     Body := O.AsJSON;
   finally
     O.Free;
@@ -746,60 +964,77 @@ begin
   end;
 end;
 
-function FetchV1(out AAll: TQsoArray; out Msg: string): Boolean;
+{ v1: POST get_contacts_adif with fetchfromid; the server gives up to 20000 QSOs
+  with an id above it and the last id it sent; we ask again until nothing new comes }
+function FetchV1(ASinceId: Int64; out AAll: TQsoArray; out ALastId: Int64;
+  out Msg: string): Boolean;
 var
   O: TJSONObject;
   Body, R, Err, Adif: string;
   D: TJSONData;
-  St: Integer;
+  St, Loops, Exported: Integer;
+  NewId: Int64;
 begin
   Result := False;
   SetLength(AAll, 0);
-  O := TJSONObject.Create;
-  try
-    O.Add('key', Trim(Cfg.ApiKey));
-    O.Add('station_id', Trim(Cfg.StationId));
-    O.Add('fetchfromid', 0);
-    Body := O.AsJSON;
-  finally
-    O.Free;
-  end;
-  if not HttpDo('POST', ApiUrl('get_contacts_adif'), Body, R, Err, St) then
-  begin
-    Msg := Err;
-    Exit;
-  end;
-  D := TryParseJson(R);
-  try
-    Adif := JStr(D, 'adif');
-    if Adif = '' then
+  ALastId := ASinceId;
+  Loops := 0;
+  repeat
+    Inc(Loops);
+    O := TJSONObject.Create;
+    try
+      O.Add('key', Trim(Cfg.ApiKey));
+      O.Add('station_id', Trim(Cfg.StationId));
+      O.Add('fetchfromid', ALastId);
+      Body := O.AsJSON;
+    finally
+      O.Free;
+    end;
+    if not HttpDo('POST', ApiUrl('get_contacts_adif'), Body, R, Err, St) then
     begin
-      Msg := JStr(D, 'reason');
-      if Msg = '' then Msg := Shorten(R);
+      Msg := Err;
       Exit;
     end;
-  finally
-    D.Free;
-  end;
-  AAll := ParseAdif(Adif);
+    D := TryParseJson(R);
+    try
+      if (D = nil) or (St <> 200) or (JStr(D, 'status') = 'failed') then
+      begin
+        Msg := JStr(D, 'reason');
+        if Msg = '' then Msg := Shorten(R);
+        Exit;
+      end;
+      Adif := JStr(D, 'adif');
+      Exported := StrToIntDef(JStr(D, 'exported_qsos'), 0);
+      NewId := StrToInt64Def(JStr(D, 'lastfetchedid'), ALastId);
+    finally
+      D.Free;
+    end;
+    { "No new QSOs available": adif is null, that is not an error }
+    if Adif <> '' then
+      AppendQsos(AAll, ParseAdif(Adif));
+    if (Exported <= 0) or (Adif = '') or (NewId <= ALastId) then Break;
+    ALastId := NewId;
+  until Loops >= 30;
   Result := True;
 end;
 
 { v2: GET /qso?format=adif&since_id=N returns up to per_page QSOs in ascending id order
   together with lastfetchedid; we keep asking until nothing new comes. }
-function FetchV2(out AAll: TQsoArray; out Msg: string): Boolean;
+function FetchV2(ASinceId: Int64; out AAll: TQsoArray; out ALastId: Int64;
+  out Msg: string): Boolean;
 var
   R, Err, Adif, Url: string;
   D, Data: TJSONData;
-  SinceId, NewId, Exported, Loops, St: Integer;
+  Exported, Loops, St: Integer;
+  NewId: Int64;
 begin
   Result := False;
   SetLength(AAll, 0);
-  SinceId := 0;
+  ALastId := ASinceId;
   Loops := 0;
   repeat
     Inc(Loops);
-    Url := ApiUrl('qso?format=adif&per_page=5000&since_id=' + IntToStr(SinceId)
+    Url := ApiUrl('qso?format=adif&per_page=5000&since_id=' + IntToStr(ALastId)
       + '&station_id=' + HTTPEncode(Trim(Cfg.StationId)));
     if not HttpDo('GET', Url, '', R, Err, St) then
     begin
@@ -816,23 +1051,25 @@ begin
       Data := JData(D);
       Adif := JStr(Data, 'adif');
       Exported := StrToIntDef(JStr(Data, 'exported'), 0);
-      NewId := StrToIntDef(JStr(Data, 'lastfetchedid'), SinceId);
+      NewId := StrToInt64Def(JStr(Data, 'lastfetchedid'), ALastId);
     finally
       D.Free;
     end;
     if (Adif <> '') and (Exported > 0) then
       AppendQsos(AAll, ParseAdif(Adif));
-    if (Exported <= 0) or (NewId <= SinceId) then Break;
-    SinceId := NewId;
+    if (Exported <= 0) or (NewId <= ALastId) then Break;
+    ALastId := NewId;
   until Loops >= 60;
   Result := True;
 end;
 
-function ApiFetchLog(out Qsos: TQsoArray; out Msg: string): Boolean;
+function ApiFetchLog(ASinceId: Int64; out Qsos: TQsoArray; out ALastId: Int64;
+  out Msg: string): Boolean;
 var
   All: TQsoArray;
 begin
   SetLength(Qsos, 0);
+  ALastId := ASinceId;
   if not CheckConfigured(Msg) then
   begin
     Result := False;
@@ -841,15 +1078,101 @@ begin
   LongRequest := True;
   try
     if UseV2 then
-      Result := FetchV2(All, Msg)
+      Result := FetchV2(ASinceId, All, ALastId, Msg)
     else
-      Result := FetchV1(All, Msg);
+      Result := FetchV1(ASinceId, All, ALastId, Msg);
   finally
     LongRequest := False;
   end;
   if not Result then Exit;
   SortNewestFirst(All, Qsos);
   Msg := IntToStr(Length(Qsos)) + ' QSO';
+end;
+
+function ApiCountQsos(out ATotal: Int64): Boolean;
+var
+  R, Err: string;
+  D, M: TJSONData;
+  St: Integer;
+begin
+  Result := False;
+  ATotal := -1;
+  if (Trim(Cfg.ServerUrl) = '') or (Trim(Cfg.ApiKey) = '') then Exit;
+  if UseV2 then
+  begin
+    { the list call gives meta.total for the filter; one row is enough }
+    if not HttpDo('GET', ApiUrl('qso?limit=1&station_id=' + HTTPEncode(Trim(Cfg.StationId))),
+      '', R, Err, St) then Exit;
+    if St <> 200 then Exit;
+    D := TryParseJson(R);
+    try
+      if not (D is TJSONObject) then Exit;
+      M := TJSONObject(D).Find('meta');
+      ATotal := StrToInt64Def(JStr(M, 'total'), -1);
+    finally
+      D.Free;
+    end;
+  end
+  else
+  begin
+    if not HttpDo('GET', ApiUrl('statistics/' + HTTPEncode(Trim(Cfg.ApiKey))), '', R, Err, St) then Exit;
+    if (St <> 200) and (St <> 201) then Exit;
+    D := TryParseJson(R);
+    try
+      ATotal := StrToInt64Def(JStr(D, 'total_qsos'), -1);
+    finally
+      D.Free;
+    end;
+  end;
+  Result := ATotal >= 0;
+end;
+
+function ApiRadio(const AName: string; AHz: Int64; const AMode, APower: string;
+  out Msg: string): Boolean;
+var
+  O: TJSONObject;
+  D: TJSONData;
+  Body, R, Err: string;
+  St: Integer;
+  P: Double;
+  FS: TFormatSettings;
+begin
+  Result := False;
+  if not CheckConfigured(Msg) then Exit;
+  FS := DefaultFormatSettings;
+  FS.DecimalSeparator := '.';
+  O := TJSONObject.Create;
+  try
+    if not UseV2 then O.Add('key', Trim(Cfg.ApiKey));
+    O.Add('radio', AName);
+    O.Add('frequency', AHz);
+    if AMode <> '' then O.Add('mode', Copy(AMode, 1, 10));
+    P := StrToFloatDef(Trim(APower), 0, FS);
+    if P > 0 then O.Add('power', P);
+    Body := O.AsJSON;
+  finally
+    O.Free;
+  end;
+  if not HttpDo('POST', ApiUrl('radio'), Body, R, Err, St) then
+  begin
+    Msg := Err;
+    Exit;
+  end;
+  Result := (St = 200) or (St = 201);
+  if Result then Exit;
+  D := TryParseJson(R);
+  try
+    if UseV2 then
+      Msg := V2Error(D, R)
+    else
+    begin
+      Msg := JStr(D, 'reason');
+      if Msg = '' then Msg := Shorten(R);
+    end;
+  finally
+    D.Free;
+  end;
+  Msg := 'HTTP ' + IntToStr(St) + ': ' + Msg;
 end;
 
 { ---------- callsign lookup ---------- }
@@ -870,6 +1193,7 @@ begin
   Info.Name := '';
   Info.Grid := '';
   Info.Qth := '';
+  Info.Cqz := 0;
   if not CheckConfigured(Err) then Exit;
 
   if UseV2 then

@@ -5,7 +5,7 @@ unit uTheme;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Forms;
+  Classes, SysUtils, Graphics, Forms, uVersion;
 
 type
   TThemeColors = record
@@ -16,8 +16,9 @@ type
   end;
 
 const
-  AppName = 'Wavelog Desktop';
-  AppVersion = '0.8.5';
+  { the version itself is in uVersion.pas }
+  AppName = uVersion.AppName;
+  AppVersion = uVersion.AppVersion;
 
 var
   Theme: TThemeColors;
