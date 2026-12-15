@@ -13,7 +13,7 @@ if not exist bin\WavelogDesktop.exe (
 
 rem the version from src\uVersion.pas:  AppVersion = '0.8.3';
 set VER=
-for /f "tokens=2 delims='" %%v in ('findstr /c:"AppVersion =" src\uVersion.pas') do set VER=%%v
+for /f "tokens=2 delims='" %%v in ('findstr /b /c:"  AppVersion =" src\uVersion.pas') do set VER=%%v
 if "%VER%"=="" (
   echo Version not found in src\uVersion.pas
   if not defined CI pause

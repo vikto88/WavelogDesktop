@@ -27,7 +27,8 @@ jobs:
         run: sh build.sh
       - name: Pack
         run: |
-          VER=$(grep -o "AppVersion = '[^']*'" src/uVersion.pas | cut -d"'" -f2)
+          VER=$(grep -E "^\s*AppVersion\s*=" src/uVersion.pas | head -n1 | cut -d"'" -f2)
+          echo "Version: $VER"
           N="WavelogDesktop_${VER}"
           mkdir -p "dist/$N"
           cp -r bin/. "dist/$N/"
