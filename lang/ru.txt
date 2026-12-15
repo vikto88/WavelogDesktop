@@ -426,3 +426,5 @@ cluster: no connection=кластер: нет связи
 CAT: the rig does not answer=CAT: трансивер не отвечает
 %s as %s, double click - into the form=%s, вход как %s, двойной щелчок — в форму
 red - new country, orange - new band, grey - worked=красный — новая страна, оранжевый — новый диапазон, серый — уже работали
+DTR on (power for the cable)=DTR вкл. (питание кабеля)
+RTS on (often PTT!)=RTS вкл. (часто это PTT!)

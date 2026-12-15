@@ -1,17 +1,16 @@
 name: build-windows
 
 # The 32-bit Windows build (runs on XP ... 11), the same triggers as build-linux:
-# every push to main - a test build (artifact); a published release or a pushed
-# tag v0.9.0 ... - WavelogDesktop_x.x.x_win32.zip and the installer
-# WavelogDesktop_x.x.x_setup.exe are attached to the release.
+# every push to main - a test build (artifact); a tag v0.9.1 ... (publishing a
+# release on GitHub with a new tag pushes it) - WavelogDesktop_x.x.x_win32.zip
+# and the installer WavelogDesktop_x.x.x_setup.exe are attached to the release.
+# Only the tag starts it: "release: published" too would build everything twice.
 # libeay32.dll and ssleay32.dll (OpenSSL 1.0.2u, 32-bit) must be in the
 # repository root, next to sqlite3.dll: they go into the zip for HTTPS.
 on:
   push:
     branches: [main]
     tags: ['v*']
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

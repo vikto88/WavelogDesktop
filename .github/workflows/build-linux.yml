@@ -1,14 +1,14 @@
 name: build-linux
 
 # Every push to main: a test build (artifact).
-# A published release (or a pushed tag v0.8.4 ...): the build is attached to it.
+# A tag v0.9.1 ... (publishing a release on GitHub with a new tag pushes it):
+# the build is attached to the release. Only the tag starts it, so the build
+# does not run twice.
 # By hand: Actions -> build-linux -> Run workflow -> choose the tag (Tags tab).
 on:
   push:
     branches: [main]
     tags: ['v*']
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

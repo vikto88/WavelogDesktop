@@ -31,6 +31,7 @@ type
     Port, Rig, PollMs: Integer;
     CivPort: string;           { COM3, /dev/ttyUSB0 }
     CivBaud, CivAddr: Integer; { 19200, $94 (IC-7300) }
+    CivDtr, CivRts: Boolean;   { the port lines: on / off (RTS is often PTT) }
   end;
 
   TCatState = record
@@ -88,10 +89,12 @@ type
     FH: LongInt;
     {$ENDIF}
     FOpen: Boolean;
+    FDtr, FRts: Boolean;
     FRx: string;
     FHz: Int64;
     FMode: string;
     function OpenPort(out AErr: string): Boolean;
+    procedure SetLines;
     procedure ClosePort;
     function WriteFrame(ACmd: Byte; const AData: array of Byte): Boolean;
     function ReadSome: Boolean;
@@ -100,7 +103,8 @@ type
   protected
     procedure Execute; override;
   public
-    constructor Create(const APort: string; ABaud, AAddr, APollMs: Integer);
+    constructor Create(const APort: string; ABaud, AAddr, APollMs: Integer;
+      ADtr, ARts: Boolean);
   end;
 
   { the main thread side: the OmniRig timer and the "changed" notification }
@@ -412,9 +416,12 @@ end;
 const
   CivMe = $E0;
 
-constructor TCivThread.Create(const APort: string; ABaud, AAddr, APollMs: Integer);
+constructor TCivThread.Create(const APort: string; ABaud, AAddr, APollMs: Integer;
+  ADtr, ARts: Boolean);
 begin
   FPort := APort;
+  FDtr := ADtr;
+  FRts := ARts;
   FBaud := ABaud;
   FAddr := AAddr;
   FPollMs := APollMs;
@@ -458,8 +465,11 @@ begin
   D.ByteSize := 8;
   D.Parity := NOPARITY;
   D.StopBits := ONESTOPBIT;
-  { binary, DTR and RTS on (many CI-V cables take their power from them) }
-  D.Flags := $0001 or ($1 shl 4) or ($1 shl 12);
+  { binary; DTR / RTS as set (fDtrControl bits 4-5, fRtsControl bits 12-13:
+    0 = off, 1 = on); RTS is PTT on many interfaces, so it is off by default }
+  D.Flags := $0001;
+  if FDtr then D.Flags := D.Flags or ($1 shl 4);
+  if FRts then D.Flags := D.Flags or ($1 shl 12);
   if not SetCommState(FH, D) then
   begin
     AErr := FPort + ': the port does not take ' + IntToStr(FBaud) + ' baud';
@@ -472,6 +482,7 @@ begin
   T.WriteTotalTimeoutConstant := 500;
   SetCommTimeouts(FH, T);
   PurgeComm(FH, PURGE_RXCLEAR or PURGE_TXCLEAR);
+  SetLines;
   {$ELSE}
   FH := fpOpen(PChar(FPort), O_RDWR or O_NOCTTY or O_NONBLOCK);
   if FH < 0 then
@@ -502,10 +513,40 @@ begin
   T.c_cc[VTIME] := 0;
   TCSetAttr(FH, TCSANOW, T);
   TCFlush(FH, TCIOFLUSH);
+  { Linux raises DTR and RTS when the port opens: set them as asked at once }
+  SetLines;
   {$ENDIF}
   FOpen := True;
   FRx := '';
   Result := True;
+end;
+
+{$IFDEF LINUX}
+const
+  { linux/asm-generic/ioctls.h, termios.h }
+  CivTiocmBis = $5416;
+  CivTiocmBic = $5417;
+  CivTiocmDtr = $002;
+  CivTiocmRts = $004;
+{$ENDIF}
+
+{ DTR / RTS on or off, again after SetCommState: some USB drivers want both }
+procedure TCivThread.SetLines;
+{$IFDEF LINUX}
+var
+  Bits: LongInt;
+{$ENDIF}
+begin
+  {$IFDEF WINDOWS}
+  if FDtr then EscapeCommFunction(FH, SETDTR) else EscapeCommFunction(FH, CLRDTR);
+  if FRts then EscapeCommFunction(FH, SETRTS) else EscapeCommFunction(FH, CLRRTS);
+  {$ENDIF}
+  {$IFDEF LINUX}
+  Bits := CivTiocmDtr;
+  if FDtr then fpIOCtl(FH, CivTiocmBis, @Bits) else fpIOCtl(FH, CivTiocmBic, @Bits);
+  Bits := CivTiocmRts;
+  if FRts then fpIOCtl(FH, CivTiocmBis, @Bits) else fpIOCtl(FH, CivTiocmBic, @Bits);
+  {$ENDIF}
 end;
 
 procedure TCivThread.ClosePort;
@@ -996,7 +1037,8 @@ begin
           Worker := TRigctldThread.Create(Trim(P.Host), P.Port, PollMs);
       end;
     ckCiv:
-      CivWorker := TCivThread.Create(Trim(P.CivPort), P.CivBaud, P.CivAddr, PollMs);
+      CivWorker := TCivThread.Create(Trim(P.CivPort), P.CivBaud, P.CivAddr, PollMs,
+        P.CivDtr, P.CivRts);
     ckOmniRig:
       begin
         {$IFDEF WINDOWS}

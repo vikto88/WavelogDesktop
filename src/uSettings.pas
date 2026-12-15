@@ -75,6 +75,8 @@ type
     CatKind: Integer;
     CivPort: string;
     CivBaud, CivAddr: Integer;
+    { the DTR / RTS lines of the CI-V port: power for some cables, or PTT (RTS) }
+    CivDtr, CivRts: Boolean;
     CatHost: string;
     CatPort, CatRig, CatPollMs: Integer;
     CatTune: Boolean;      { band / frequency buttons tune the rig }
@@ -407,6 +409,9 @@ begin
   {$ENDIF}
   Cfg.CivBaud := 19200;
   Cfg.CivAddr := $94;  { IC-7300 }
+  { RTS is PTT on many interfaces: off unless asked; DTR feeds some cables }
+  Cfg.CivDtr := True;
+  Cfg.CivRts := False;
   Cfg.CatHost := '127.0.0.1';
   Cfg.CatPort := 4532;
   Cfg.CatRig := 1;
@@ -517,6 +522,8 @@ begin
     Cfg.CivPort := Ini.ReadString('cat', 'civ_port', Cfg.CivPort);
     Cfg.CivBaud := Ini.ReadInteger('cat', 'civ_baud', Cfg.CivBaud);
     Cfg.CivAddr := StrToIntDef('$' + Trim(Ini.ReadString('cat', 'civ_address', '94')), $94);
+    Cfg.CivDtr := Ini.ReadBool('cat', 'civ_dtr', Cfg.CivDtr);
+    Cfg.CivRts := Ini.ReadBool('cat', 'civ_rts', Cfg.CivRts);
     Cfg.CatPort := Ini.ReadInteger('cat', 'port', Cfg.CatPort);
     Cfg.CatRig := Ini.ReadInteger('cat', 'omnirig_rig', Cfg.CatRig);
     Cfg.CatPollMs := Ini.ReadInteger('cat', 'poll_ms', Cfg.CatPollMs);
@@ -683,6 +690,8 @@ begin
     Ini.WriteString('cat', 'civ_port', Cfg.CivPort);
     Ini.WriteInteger('cat', 'civ_baud', Cfg.CivBaud);
     Ini.WriteString('cat', 'civ_address', IntToHex(Cfg.CivAddr, 2));
+    Ini.WriteBool('cat', 'civ_dtr', Cfg.CivDtr);
+    Ini.WriteBool('cat', 'civ_rts', Cfg.CivRts);
     Ini.WriteInteger('cat', 'port', Cfg.CatPort);
     Ini.WriteInteger('cat', 'omnirig_rig', Cfg.CatRig);
     Ini.WriteInteger('cat', 'poll_ms', Cfg.CatPollMs);

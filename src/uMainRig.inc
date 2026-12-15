@@ -23,6 +23,8 @@ begin
     P.CivPort := Cfg.CivPort;
     P.CivBaud := Cfg.CivBaud;
     P.CivAddr := Cfg.CivAddr;
+    P.CivDtr := Cfg.CivDtr;
+    P.CivRts := Cfg.CivRts;
     CatStart(P);
   end
   else

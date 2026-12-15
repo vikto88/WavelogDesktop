@@ -37,8 +37,9 @@ type
     chCatKind, chCatRig, chCivBaud, chCivModel: TWChips;
     sCivPort, sCivAddr: TWField;
     sCatHost, sCatPort, sCatPoll, sCatName, sWsjtAddr, sWsjtPort: TWField;
+    cbCivDtr, cbCivRts,
     cbCatTune, cbCatMode, cbCatRadio, cbWsjtOn, cbWsjtAuto, cbWsjtCall, cbWsjtFollow: TWCheck;
-    lblCatHint, lblCatState, lblWsjtState: TLabel;
+    lblCatHint, lblCatState, lblWsjtState, lblCatNote: TLabel;
     { contest and DX cluster tabs }
     PgContest, PgCluster: TWCard;
     cbContestOn, cbClusterOn: TWCheck;
@@ -821,6 +822,13 @@ begin
   HintL.Height := 44;
   HintL.WordWrap := True;
   HintL.Font.Size := 9;
+  lblCatNote := HintL;
+  { CI-V only: the DTR / RTS lines of the port. They stand where the "tune"
+    box stands; CatKindChange moves the boxes below them one row down }
+  cbCivDtr := Chk(PgCat, Tr('DTR on (power for the cable)'), 20, 214, Cfg.CivDtr);
+  cbCivDtr.Width := 330;
+  cbCivRts := Chk(PgCat, Tr('RTS on (often PTT!)'), 360, 214, Cfg.CivRts);
+  cbCivRts.Width := 340;
   CatKindChange(nil);
 end;
 
@@ -835,8 +843,9 @@ end;
 
 procedure TSetForm.CatKindChange(Sender: TObject);
 var
-  K: Integer;
+  K, D: Integer;
   P: string;
+  Shifted: Boolean;
 begin
   K := chCatKind.ItemIndex;
   sCatHost.Visible := K = 1;
@@ -846,6 +855,22 @@ begin
   chCivBaud.Visible := K = 3;
   sCivAddr.Visible := K = 3;
   chCivModel.Visible := K = 3;
+  cbCivDtr.Visible := K = 3;
+  cbCivRts.Visible := K = 3;
+  { CI-V: one more row (DTR / RTS) under the hint; the step is the distance
+    between two boxes, so it is right at any interface scale }
+  Shifted := cbCatTune.Top > cbCivDtr.Top;
+  if (K = 3) <> Shifted then
+  begin
+    D := cbCatMode.Top - cbCatTune.Top;
+    if K <> 3 then D := -D;
+    cbCatTune.Top := cbCatTune.Top + D;
+    cbCatMode.Top := cbCatMode.Top + D;
+    cbCatRadio.Top := cbCatRadio.Top + D;
+    sCatName.Top := sCatName.Top + D;
+    lblCatState.Top := lblCatState.Top + D;
+    lblCatNote.Top := lblCatNote.Top + D;
+  end;
   sCatPoll.Visible := K > 0;
   cbCatTune.Enabled := K > 0;
   cbCatMode.Enabled := K > 0;
@@ -1585,6 +1610,8 @@ begin
   Cfg.CivPort := Trim(sCivPort.Value);
   if chCivBaud.ItemIndex >= 0 then
     Cfg.CivBaud := StrToIntDef(chCivBaud.Items[chCivBaud.ItemIndex], 19200);
+  Cfg.CivDtr := cbCivDtr.Checked;
+  Cfg.CivRts := cbCivRts.Checked;
   Cfg.CatKind := chCatKind.ItemIndex;
   if Cfg.CatKind < 0 then Cfg.CatKind := 0;
   Cfg.CatHost := Trim(sCatHost.Value);
