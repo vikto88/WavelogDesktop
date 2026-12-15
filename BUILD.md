@@ -104,6 +104,7 @@ sh build.sh
 
 - `src/uMain.pas` — главное окно; его части лежат рядом в `src/uMain*.inc` (форма связи, подсказки, журнал, CAT, кластер, статистика, карта …) и подключаются через `{$I …}`. Открывать в Lazarus всё равно `uMain.pas`, Ctrl+щелчок по имени процедуры переходит в нужный `.inc`.
 - `src/uVersion.pas` — название и номер версии (одно место для программы, `pack-release.bat` и сборок GitHub).
+- `setup/WavelogDesktop.iss` — установщик Windows (Inno Setup 5.6.1), `make-setup.bat` — собрать его.
 - `src/uApi.pas` — Wavelog API и ADIF, `src/uNet.pas` — сетевые потоки, `src/uOutbox.pas` — очередь отправки, `src/uLocalDb.pas` — SQLite, `src/uCat.pas` — трансивер, `src/uWsjt.pas` — WSJT-X, `src/uCluster.pas` — DX-кластер, `src/uSecret.pas` — защита ключа.
 
 ## Выпуск новой версии (для автора)
@@ -111,9 +112,18 @@ sh build.sh
 1. Поменять номер в `src/uVersion.pas` (`AppVersion`), дописать `CHANGELOG.md`, собрать `build.bat`, проверить.
 2. Закоммитить и отправить (push) в `main`. GitHub Actions соберёт обе версии (вкладка Actions → build-windows и build-linux; готовые архивы — внизу страницы запуска, раздел Artifacts) — так можно проверить сборку до выпуска.
 3. На GitHub: Releases → Draft a new release → тег `vx.x.x` (например `v0.9.0`) → описание (можно взять из `CHANGELOG.md`) → Publish.
-4. Через 5–10 минут GitHub сам приложит к релизу `WavelogDesktop_x.x.x_win32.zip` и `WavelogDesktop_x.x.x_linux-x86_64.tar.gz`.
+4. Через 5–10 минут GitHub сам приложит к релизу `WavelogDesktop_x.x.x_setup.exe` (установщик), `WavelogDesktop_x.x.x_win32.zip` и `WavelogDesktop_x.x.x_linux-x86_64.tar.gz`.
 5. Программа у пользователей увидит новую версию при запуске (Настройки → Сервис, адрес проверки — GitHub Releases этого репозитория).
 
 Чтобы Windows-архив из GitHub умел HTTPS, в корне репозитория (рядом с `sqlite3.dll`) должны лежать `libeay32.dll` и `ssleay32.dll` (OpenSSL 1.0.2u, 32-bit) — `.gitignore` их пропускает. Без них архив соберётся, но программа будет работать только с `http://` серверами.
 
 Собрать Windows-архив у себя тоже можно: положить те же DLL рядом с `build.bat`, запустить `build.bat`, потом `pack-release.bat`.
+
+## Установщик для Windows
+
+Делается программой Inno Setup **5.6.1** (unicode): это последняя версия, чьи установщики запускаются на Windows XP (у Inno Setup 6 — только Vista и новее). Описание установщика — `setup/WavelogDesktop.iss`.
+
+- GitHub Actions собирает его сам при каждом push (вместе с zip, раздел Artifacts) и прикладывает к релизу.
+- У себя: установите `innosetup-5.6.1-unicode.exe` (https://files.jrsoftware.org/is/5/), после `build.bat` запустите `make-setup.bat` — получится `WavelogDesktop_x.x.x_setup.exe`.
+
+Что делает установщик: ставит в `Program Files\Wavelog Desktop` (нужны права администратора), создаёт значки в меню «Пуск» и по желанию на рабочем столе, после установки предлагает запустить программу. Если программа запущена, просит её закрыть. Новая версия ставится поверх старой (тот же `AppId`). При удалении убирает программу и её автозапуск; настройки, журнал и данные карты в `%LOCALAPPDATA%\WavelogDesktop` не трогает. `settings.ini` в установщик не попадает никогда (иначе программа стала бы портативной в Program Files).

@@ -12,9 +12,16 @@ Free Pascal + Lazarus, интерфейс нарисован самой прог
 
 Готовые сборки — на странице [Releases](https://github.com/vikto88/WavelogDesktop/releases).
 
-**Windows (XP … 11).** Скачайте `WavelogDesktop_x.x.x_win32.zip`, распакуйте в любую папку и запустите `WavelogDesktop.exe`. Установка не нужна. Если положить рядом с exe пустой файл `settings.ini`, программа станет «портативной» и будет хранить настройки и данные в своей папке (удобно для флешки). Иначе настройки лежат в `%LOCALAPPDATA%\WavelogDesktop`.
+**Windows (XP … 11).** Два варианта:
 
-На Windows XP нужен SP3. Всё нужное для XP (`sqlite3.dll`, OpenSSL) уже в архиве.
+- **Установщик** `WavelogDesktop_x.x.x_setup.exe` — ставит программу в Program Files, добавляет значки в меню «Пуск» (и, если хотите, на рабочий стол), удаляется через «Программы и компоненты». Новую версию ставьте прямо поверх старой. Настройки и журнал при обновлении и удалении программы остаются на месте.
+- **Архив** `WavelogDesktop_x.x.x_win32.zip` — без установки: распакуйте в любую папку и запустите `WavelogDesktop.exe`.
+
+Установщик и программа не подписаны цифровой подписью, поэтому Windows 10/11 может показать «Windows защитила ваш компьютер»: нажмите «Подробнее» → «Выполнить в любом случае».
+
+Портативный режим (только архив): если положить рядом с exe пустой файл `settings.ini`, программа станет «портативной» и будет хранить настройки и данные в своей папке (удобно для флешки). Иначе настройки лежат в `%LOCALAPPDATA%\WavelogDesktop`.
+
+На Windows XP нужен SP3. Всё нужное для XP (`sqlite3.dll`, OpenSSL) уже в установщике и в архиве.
 
 **Linux (x86_64).** Скачайте `WavelogDesktop_x.x.x_linux-x86_64.tar.gz`, распакуйте и запустите `WavelogDesktop`. Чтобы программа появилась в меню приложений: `sh install-linux.sh` в распакованной папке. Нужны GTK2, SQLite и OpenSSL:
 
@@ -75,7 +82,7 @@ OpenSSL в сборке для Windows — [OpenSSL 1.0.2u](https://www.openssl.
 Wavelog Desktop is a desktop logging client for [Wavelog](https://www.wavelog.org/). One program and one interface for Windows XP … 11 (32-bit build) and Linux. Written in Free Pascal / Lazarus; no external packages.
 
 **Install.** Download a build from [Releases](https://github.com/vikto88/WavelogDesktop/releases):
-- Windows: `WavelogDesktop_x.x.x_win32.zip` — unzip anywhere and run `WavelogDesktop.exe` (XP needs SP3; `sqlite3.dll` and OpenSSL are included). An empty `settings.ini` next to the exe makes it portable.
+- Windows: the installer `WavelogDesktop_x.x.x_setup.exe` (Program Files, Start menu; install a new version over the old one, settings and the logbook stay), or `WavelogDesktop_x.x.x_win32.zip` — unzip anywhere and run `WavelogDesktop.exe`; an empty `settings.ini` next to the exe makes it portable. XP needs SP3; `sqlite3.dll` and OpenSSL are included. The files are not code-signed, so Windows 10/11 may show "Windows protected your PC": More info → Run anyway.
 - Linux (x86_64): `WavelogDesktop_x.x.x_linux-x86_64.tar.gz` — unpack and run `WavelogDesktop`; `sh install-linux.sh` adds it to the menu. Needs GTK2, SQLite and OpenSSL (`sudo apt install libgtk2.0-0 libsqlite3-0 libssl-dev`, or `sudo pacman -S gtk2 sqlite openssl`).
 
 The interface language is chosen in Settings → Interface (English and Russian; more languages are text files in `lang/`).

@@ -39,15 +39,18 @@
 - Внизу окна у сервера, трансивера, WSJT-X и кластера свои цветные точки.
 - Кнопка настроек в шапке — значок-шестерёнка.
 
+### Установка
+- Установщик для Windows XP … 11 (`WavelogDesktop_x.x.x_setup.exe`): Program Files, значки в меню «Пуск» и на рабочем столе, удаление через «Программы и компоненты», обновление поверх старой версии; если программа запущена, установщик попросит её закрыть. Настройки и журнал не трогает. Архив zip (в том числе портативный режим) остаётся.
+
 ### Для разработчиков
 - `uMain.pas` разбит на части (`src/uMain*.inc`), номер версии — в `src/uVersion.pas`.
 - Тесты (fpcunit) в `tests/`, запускаются GitHub Actions при каждом push.
-- Сборка Windows в GitHub Actions (`build-windows.yml`): релиз собирается полностью автоматически.
+- Сборка Windows в GitHub Actions (`build-windows.yml`): zip, установщик (Inno Setup 5.6.1, его установщики работают на XP) и Linux-архив прикладываются к релизу автоматически.
 
 ---
 
 ### English summary (0.9.0)
-Send queue (no lost QSOs), upload of the local logbook to Wavelog, incremental log download, two network threads, PC clock check, daily logbook copies, the API key never stored as plain text (Windows DPAPI for the installed program; hidden in a portable copy and on Linux, plus chmod 600). Log tab search, filters, sorting, multi-select and a QSL column. Callsign suggestions and history, custom mode list with default RST, key templates, FT4 / PSK31 shown correctly (SUBMODE). 13cm / 3cm, satellites with QO-100 frequencies, contest mode. CAT via hamlib rigctld, OmniRig or direct Icom CI-V; rig frequency sent to Wavelog. WSJT-X / JTDX / MSHV over UDP. DX cluster tab. Award tables: DXCC, CQ and ITU zones, WPX, VUCC. Settings with a tab list. Developer side: uMain split into include files, fpcunit tests and a Windows build in GitHub Actions.
+Send queue (no lost QSOs), upload of the local logbook to Wavelog, incremental log download, two network threads, PC clock check, daily logbook copies, the API key never stored as plain text (Windows DPAPI for the installed program; hidden in a portable copy and on Linux, plus chmod 600). Log tab search, filters, sorting, multi-select and a QSL column. Callsign suggestions and history, custom mode list with default RST, key templates, FT4 / PSK31 shown correctly (SUBMODE). 13cm / 3cm, satellites with QO-100 frequencies, contest mode. CAT via hamlib rigctld, OmniRig or direct Icom CI-V; rig frequency sent to Wavelog. WSJT-X / JTDX / MSHV over UDP. DX cluster tab. Award tables: DXCC, CQ and ITU zones, WPX, VUCC. Settings with a tab list. Windows installer (XP … 11). Developer side: uMain split into include files, fpcunit tests and a Windows build in GitHub Actions.
 
 ## 0.8.x и раньше / 0.8.x and earlier
 См. описания на странице [Releases](https://github.com/vikto88/WavelogDesktop/releases).

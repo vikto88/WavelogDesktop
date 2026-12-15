@@ -2,7 +2,8 @@ name: build-windows
 
 # The 32-bit Windows build (runs on XP ... 11), the same triggers as build-linux:
 # every push to main - a test build (artifact); a published release or a pushed
-# tag v0.9.0 ... - WavelogDesktop_x.x.x_win32.zip is attached to the release.
+# tag v0.9.0 ... - WavelogDesktop_x.x.x_win32.zip and the installer
+# WavelogDesktop_x.x.x_setup.exe are attached to the release.
 # libeay32.dll and ssleay32.dll (OpenSSL 1.0.2u, 32-bit) must be in the
 # repository root, next to sqlite3.dll: they go into the zip for HTTPS.
 on:
@@ -53,18 +54,46 @@ jobs:
         shell: cmd
         run: pack-release.bat
 
-      - name: The name of the zip
+      # Inno Setup 5.6.1: the last one whose setups run on XP (6.x needs Vista)
+      - name: Inno Setup from the cache
+        id: inno
+        uses: actions/cache@v4
+        with:
+          path: C:\is5
+          key: innosetup-5.6.1-unicode
+
+      - name: Install Inno Setup 5.6.1
+        if: steps.inno.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 -o is5-setup.exe 'https://files.jrsoftware.org/is/5/innosetup-5.6.1-unicode.exe'
+          if ((Get-Item .\is5-setup.exe).Length -lt 1MB) { throw 'Inno Setup was not downloaded' }
+          Start-Process -FilePath .\is5-setup.exe -ArgumentList '/VERYSILENT','/SP-','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\is5' -Wait
+          if (-not (Test-Path 'C:\is5\ISCC.exe')) { throw 'Inno Setup was not installed' }
+          Remove-Item .\is5-setup.exe
+
+      - name: Installer
+        shell: cmd
+        run: make-setup.bat
+
+      - name: The names of the files
         shell: bash
-        run: echo "PKG=$(ls WavelogDesktop_*_win32.zip)" >> "$GITHUB_ENV"
+        run: |
+          echo "PKG=$(ls WavelogDesktop_*_win32.zip)" >> "$GITHUB_ENV"
+          echo "SETUP=$(ls WavelogDesktop_*_setup.exe)" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
           name: WavelogDesktop-windows
-          path: ${{ env.PKG }}
+          path: |
+            ${{ env.PKG }}
+            ${{ env.SETUP }}
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: ${{ env.PKG }}
+          files: |
+            ${{ env.PKG }}
+            ${{ env.SETUP }}

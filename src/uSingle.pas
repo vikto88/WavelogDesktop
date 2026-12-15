@@ -27,16 +27,24 @@ uses
 {$IFDEF WINDOWS}
 var
   MutexH: THandle = 0;
+  RunMutexH: THandle = 0;
   FoundWnd: HWND;
   FindTitle: UnicodeString;
 
 function AcquireSingleInstance(const ALockFile: string): Boolean;
 var
-  N: UnicodeString;
+  N, RunName: UnicodeString;
   H: LongWord;
   I: Integer;
   P: string;
 begin
+  { one more mutex with a fixed name, for any copy: the installer (Inno Setup
+    AppMutex) finds it and asks to close the program before replacing the exe }
+  if RunMutexH = 0 then
+  begin
+    RunName := 'WavelogDesktop_Running';
+    RunMutexH := CreateMutexW(nil, False, PWideChar(RunName));
+  end;
   { mutex name: "Local\WavelogDesktop_" + a hash of the settings folder
     (Local\ = this user's session; works on XP too) }
   P := LowerCase(ExtractFilePath(ALockFile));
